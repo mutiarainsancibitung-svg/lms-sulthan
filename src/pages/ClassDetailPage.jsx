@@ -27,11 +27,12 @@ import { useToast } from '../components/ui/ToastProvider';
 import { getCourseTheme } from '../utils/courseTheme';
 import { downloadWorkbook } from '../utils/exportXlsx';
 import { formatDateTime, getPreviewInfo, imageSourceUrl, parseDate } from '../utils/format';
+import { isTeacherRole, roleLabel } from '../utils/auth';
 
 export function ClassDetailPage({ classId, onNavigate }) {
   const { user, data, mutate, setActiveClassId } = useLms();
   const toast = useToast();
-  const isTeacher = user?.role === 'teacher';
+  const isTeacher = isTeacherRole(user);
 
   const classes = data?.classes || [];
   const clsIndex = classes.findIndex((c) => Number(c.id) === Number(classId));
@@ -119,7 +120,7 @@ export function ClassDetailPage({ classId, onNavigate }) {
         kind: 'discussion',
         id: `disc_${d.id}`,
         title: sender?.name || 'Anggota Kelas',
-        role: sender?.role === 'teacher' ? 'Dosen' : 'Mahasiswa',
+        role: isTeacherRole(sender) ? roleLabel(sender) : 'Mahasiswa',
         body: d.message,
         date: d.created_at,
       });

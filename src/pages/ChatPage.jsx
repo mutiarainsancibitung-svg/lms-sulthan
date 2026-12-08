@@ -6,6 +6,7 @@ import { Button } from '../components/ui/Button';
 import { EmptyState } from '../components/ui/EmptyState';
 import { useToast } from '../components/ui/ToastProvider';
 import { formatDateTime, parseDate } from '../utils/format';
+import { isTeacherRole, roleLabel } from '../utils/auth';
 
 /**
  * Estudy Image 4 inspired two-pane Discussion & Direct Chat module.
@@ -173,7 +174,7 @@ export function ChatPage() {
                   <div className="min-w-0">
                     <div className="text-xs font-bold text-slate-800 truncate">{p.name}</div>
                     <div className="text-[11px] text-slate-400">
-                      {p.role === 'teacher' ? 'Dosen / Admin' : p.student_no || 'Mahasiswa'}
+                      {isTeacherRole(p) ? roleLabel(p) : p.student_no || 'Mahasiswa'}
                     </div>
                   </div>
                 </button>

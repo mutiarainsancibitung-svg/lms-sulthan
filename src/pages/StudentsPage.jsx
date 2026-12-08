@@ -26,7 +26,7 @@ import { formatDateTime } from '../utils/format';
 import { downloadStudentTemplateXlsx, downloadWorkbook, parseXlsxFile } from '../utils/exportXlsx';
 
 export function StudentsPage() {
-  const { data, activeClassId, mutate } = useLms();
+  const { data, activeClassId, setActiveClassId, mutate } = useLms();
   const toast = useToast();
 
   const classes = data?.classes || [];
@@ -36,8 +36,9 @@ export function StudentsPage() {
 
   const [tab, setTab] = useState('students'); // 'students' | 'verification'
   const [search, setSearch] = useState('');
+  const [showAllRows, setShowAllRows] = useState(false);
   const [verSearch, setVerSearch] = useState('');
-  const [verFilter, setVerFilter] = useState('all'); // 'all' | 'no_class' | 'has_class'
+  const [verFilter, setVerFilter] = useState('all'); // 'all' | 'no_class' | 'has_class' | class:<id>
   const [selectedPendingIds, setSelectedPendingIds] = useState([]);
   const [bulkClassId, setBulkClassId] = useState('');
   const [rowTargetClass, setRowTargetClass] = useState({});
@@ -73,6 +74,23 @@ export function StudentsPage() {
     return map;
   }, [classMembers, classMap]);
 
+  const classStudentCounts = useMemo(() => {
+    const activeIds = new Set(students.map((s) => Number(s.id)));
+    const counts = new Map();
+    for (const cm of classMembers) {
+      const cid = Number(cm.class_id);
+      const sid = Number(cm.student_id);
+      if (!activeIds.has(sid)) continue;
+      if (!counts.has(cid)) counts.set(cid, new Set());
+      counts.get(cid).add(sid);
+    }
+    const res = new Map();
+    for (const [cid, idSet] of counts.entries()) {
+      res.set(cid, idSet.size);
+    }
+    return res;
+  }, [students, classMembers]);
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return students
@@ -104,6 +122,10 @@ export function StudentsPage() {
     return enrichedPending.filter((p) => {
       if (verFilter === 'no_class' && p.reqClasses.length > 0) return false;
       if (verFilter === 'has_class' && p.reqClasses.length === 0) return false;
+      if (verFilter.startsWith('class:')) {
+        const cidTarget = Number(verFilter.slice(6));
+        if (!p.reqClasses.some((c) => Number(c.id) === cidTarget)) return false;
+      }
       if (!q) return true;
       return (
         p.name.toLowerCase().includes(q) ||
@@ -113,6 +135,16 @@ export function StudentsPage() {
       );
     });
   }, [enrichedPending, verFilter, verSearch]);
+
+  const pendingClassCounts = useMemo(() => {
+    const counts = new Map();
+    for (const p of enrichedPending) {
+      for (const c of p.reqClasses) {
+        counts.set(Number(c.id), (counts.get(Number(c.id)) || 0) + 1);
+      }
+    }
+    return counts;
+  }, [enrichedPending]);
 
   const noClassCount = enrichedPending.filter((p) => p.reqClasses.length === 0).length;
   const hasClassCount = enrichedPending.filter((p) => p.reqClasses.length > 0).length;
@@ -332,6 +364,12 @@ export function StudentsPage() {
                   { id: 'all', label: `Semua (${enrichedPending.length})` },
                   { id: 'no_class', label: `Belum Ada Kelas (${noClassCount})` },
                   { id: 'has_class', label: `Sudah Pilih Kelas (${hasClassCount})` },
+                  ...classes
+                    .filter((c) => (pendingClassCounts.get(Number(c.id)) || 0) > 0)
+                    .map((c) => ({
+                      id: `class:${c.id}`,
+                      label: `${c.code} (${pendingClassCounts.get(Number(c.id))})`,
+                    })),
                 ].map((f) => (
                   <button
                     key={f.id}
@@ -524,6 +562,61 @@ export function StudentsPage() {
         </div>
       ) : (
         <Card>
+          {classes.length > 0 && (
+            <div className="mb-4 pb-3.5 border-b border-slate-100">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">
+                Filter Berdasarkan Kelas
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setActiveClassId(0)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
+                    !activeClassId
+                      ? 'bg-[#2EC985] text-white shadow-sm'
+                      : 'bg-slate-50 border border-slate-200 text-slate-600 hover:border-emerald-300'
+                  }`}
+                >
+                  <span>Semua Kelas</span>
+                  <span
+                    className={`px-1.5 py-0.5 rounded-lg text-[10px] font-extrabold ${
+                      !activeClassId ? 'bg-white/25 text-white' : 'bg-slate-200/70 text-slate-700'
+                    }`}
+                  >
+                    {students.length}
+                  </span>
+                </button>
+                {classes.map((c) => {
+                  const selected = Number(activeClassId) === Number(c.id);
+                  const count = classStudentCounts.get(Number(c.id)) || 0;
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => setActiveClassId(selected ? 0 : Number(c.id))}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
+                        selected
+                          ? 'bg-[#2EC985] text-white shadow-sm'
+                          : 'bg-slate-50 border border-slate-200 text-slate-600 hover:border-emerald-300'
+                      }`}
+                    >
+                      <span>
+                        {c.code} · {c.name}
+                      </span>
+                      <span
+                        className={`px-1.5 py-0.5 rounded-lg text-[10px] font-extrabold ${
+                          selected ? 'bg-white/25 text-white' : 'bg-emerald-100/80 text-emerald-700'
+                        }`}
+                      >
+                        {count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
             <div className="relative w-full sm:w-80">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -552,7 +645,7 @@ export function StudentsPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {filtered.slice(0, 120).map((s) => {
+                {(showAllRows ? filtered : filtered.slice(0, 120)).map((s) => {
                   const clsList = studentClassMap.get(Number(s.id)) || [];
                   return (
                     <tr key={s.id} className="hover:bg-slate-50/70">
@@ -633,8 +726,19 @@ export function StudentsPage() {
               </tbody>
             </table>
             {filtered.length > 120 && (
-              <div className="text-center text-xs text-slate-400 py-3">
-                Menampilkan 120 baris teratas. Gunakan kolom pencarian untuk menyaring nama/NIM tertentu.
+              <div className="flex flex-col sm:flex-row items-center justify-center gap-2 text-xs text-slate-500 py-3">
+                <span>
+                  {showAllRows
+                    ? `Menampilkan seluruh ${filtered.length} peserta.`
+                    : `Menampilkan 120 dari ${filtered.length} peserta.`}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowAllRows((v) => !v)}
+                  className="font-bold text-emerald-600 hover:underline"
+                >
+                  {showAllRows ? 'Ringkas ke 120 baris' : `Tampilkan semua (${filtered.length})`}
+                </button>
               </div>
             )}
           </div>

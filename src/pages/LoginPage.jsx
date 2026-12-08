@@ -209,7 +209,7 @@ export function LoginPage({ onNavigateAuth }) {
                     onClick={() => quickLogin(previewInfo.teacher.username, 'admin123')}
                     className="p-2 rounded-xl border border-emerald-200 bg-emerald-50/70 hover:bg-emerald-100 text-left"
                   >
-                    <div className="text-xs font-bold text-emerald-800">Dosen / Admin</div>
+                    <div className="text-xs font-bold text-emerald-800">Super Admin</div>
                     <div className="text-[10px] text-emerald-700 truncate">@{previewInfo.teacher.username}</div>
                   </button>
                 )}

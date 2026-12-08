@@ -21,11 +21,13 @@ import {
   getGasUrlOverride,
   setGasUrlOverride,
 } from '../utils/api';
+import { isSuperAdmin, isTeacherRole, roleLabel } from '../utils/auth';
 
 export function SettingsPage() {
   const { user, settings, data, mutate, refresh } = useLms();
   const toast = useToast();
-  const isTeacher = user?.role === 'teacher';
+  const isTeacher = isTeacherRole(user);
+  const isAdmin = isSuperAdmin(user);
   const classCount = (data?.classes || []).length;
   const subCount = (data?.submissions || []).length;
 
@@ -125,12 +127,16 @@ export function SettingsPage() {
     <div className="space-y-5">
       <div>
         <h1 className="text-xl font-extrabold text-slate-800">
-          {isTeacher ? 'Pengaturan & Integrasi Backend' : 'Profil & Keamanan Akun'}
+          {isAdmin
+            ? 'Pengaturan & Integrasi Backend'
+            : isTeacher
+              ? 'Profil Guru / Dosen & Keamanan Akun'
+              : 'Profil & Keamanan Akun'}
         </h1>
         <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
-          {isTeacher
+          {isAdmin
             ? 'Atur identitas aplikasi, password, koneksi Google Apps Script, dan backup database.'
-            : 'Perbarui data diri, NIM, kontak email, dan ganti password akun Anda.'}
+            : 'Perbarui data diri, nomor induk, kontak email, dan ganti password akun Anda.'}
         </p>
       </div>
 
@@ -143,7 +149,7 @@ export function SettingsPage() {
           <div>
             <div className="flex items-center gap-2 flex-wrap">
               <h2 className="text-lg font-extrabold text-slate-800">{user?.name}</h2>
-              <Badge tone="emerald">{isTeacher ? 'Dosen / Admin' : 'Mahasiswa'}</Badge>
+              <Badge tone="emerald">{roleLabel(user)}</Badge>
             </div>
             <div className="text-xs text-slate-500 mt-0.5">
               @{user?.username} · {user?.email || 'Email Google belum diatur'}
@@ -165,15 +171,17 @@ export function SettingsPage() {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         {/* Left Column */}
         <div className="lg:col-span-7 space-y-5">
-          {!isTeacher ? (
+          {!isAdmin ? (
             <Card>
               <div className="flex items-center gap-3 mb-4">
                 <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
                   <UserCircle className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="text-base font-bold text-slate-800">Data Diri Mahasiswa</h3>
-                  <p className="text-xs text-slate-500">Username ({user?.username}) ditentukan oleh admin.</p>
+                  <h3 className="text-base font-bold text-slate-800">
+                    {isTeacher ? 'Data Diri Guru / Dosen' : 'Data Diri Mahasiswa'}
+                  </h3>
+                  <p className="text-xs text-slate-500">Username ({user?.username}) dikelola oleh Super Admin.</p>
                 </div>
               </div>
               <form onSubmit={saveProfile} className="space-y-3">
@@ -188,7 +196,9 @@ export function SettingsPage() {
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">NIM / NIS</label>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      {isTeacher ? 'NIP / NIDN' : 'NIM / NIS'}
+                    </label>
                     <input
                       value={profileForm.student_no}
                       onChange={(e) => setProfileForm({ ...profileForm, student_no: e.target.value })}
@@ -274,7 +284,7 @@ export function SettingsPage() {
             </Card>
           )}
 
-          {isTeacher && (
+          {isAdmin && (
             <Card>
               <div className="flex items-center justify-between gap-3 mb-3">
                 <div className="flex items-center gap-3">
@@ -373,7 +383,7 @@ export function SettingsPage() {
             </form>
           </Card>
 
-          {isTeacher && (
+          {isAdmin && (
             <Card>
               <div className="flex items-center gap-3 mb-4">
                 <div className="w-10 h-10 rounded-xl bg-violet-50 text-violet-600 flex items-center justify-center">

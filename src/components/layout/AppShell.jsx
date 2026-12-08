@@ -23,9 +23,11 @@ import {
   Plus,
   KeyRound,
   ChevronRight,
+  ShieldCheck,
 } from 'lucide-react';
 import { useLms } from '../../context/LmsContext';
 import { imageSourceUrl, formatDateTime } from '../../utils/format';
+import { isSuperAdmin, isTeacherRole, roleLabel } from '../../utils/auth';
 import { Modal } from '../ui/Modal';
 import { Button } from '../ui/Button';
 import { LiveClock } from '../ui/LiveClock';
@@ -41,7 +43,8 @@ export function AppShell({ activePage, onNavigate, pageTitle, children }) {
   const [joinCode, setJoinCode] = useState('');
   const [joining, setJoining] = useState(false);
 
-  const isTeacher = user?.role === 'teacher';
+  const isTeacher = isTeacherRole(user);
+  const isAdmin = isSuperAdmin(user);
   const classes = data?.classes || [];
   const logoSrc = imageSourceUrl(settings?.logo_url);
 
@@ -61,12 +64,15 @@ export function AppShell({ activePage, onNavigate, pageTitle, children }) {
         { id: 'students', label: 'Mahasiswa', icon: Users },
         { id: 'rekap', label: 'Rekap Excel', icon: FileSpreadsheet }
       );
+      if (isAdmin) {
+        common.push({ id: 'roles', label: 'Peran & Pengguna', icon: ShieldCheck });
+      }
     }
     common.push(
       { id: 'settings', label: isTeacher ? 'Pengaturan' : 'Profil Saya', icon: isTeacher ? Settings : UserCircle }
     );
     return common;
-  }, [isTeacher]);
+  }, [isTeacher, isAdmin]);
 
   const searchResults = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
@@ -260,7 +266,7 @@ export function AppShell({ activePage, onNavigate, pageTitle, children }) {
                 {pageTitle}
               </h2>
 
-              {classes.length > 0 && !['dashboard', 'students', 'settings', 'notifications', 'chat'].includes(activePage) && (
+              {classes.length > 0 && !['dashboard', 'students', 'roles', 'settings', 'notifications', 'chat'].includes(activePage) && (
                 <div className="hidden md:flex items-center gap-1.5 bg-slate-50 border border-slate-200/80 rounded-xl px-2.5 py-1.5 ml-1">
                   <Filter className="w-3.5 h-3.5 text-[#2EC985] shrink-0" />
                   <select
@@ -392,7 +398,7 @@ export function AppShell({ activePage, onNavigate, pageTitle, children }) {
                 <div className="hidden sm:block min-w-0">
                   <div className="text-xs font-bold text-slate-800 truncate max-w-[130px]">{user?.name}</div>
                   <div className="text-[10px] text-slate-500 truncate max-w-[130px]">
-                    {isTeacher ? 'Dosen / Admin' : user?.student_no || user?.username}
+                    {isTeacher ? roleLabel(user) : user?.student_no || user?.username}
                   </div>
                 </div>
               </button>

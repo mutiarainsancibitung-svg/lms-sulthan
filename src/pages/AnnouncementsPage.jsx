@@ -11,11 +11,12 @@ import { ClassMultiSelect } from '../components/ui/ClassMultiSelect';
 import { LayoutSwitcher, getGridColsClass, useLayoutCols } from '../components/ui/LayoutSwitcher';
 import { useToast } from '../components/ui/ToastProvider';
 import { formatDateTime, parseDate } from '../utils/format';
+import { isTeacherRole } from '../utils/auth';
 
 export function AnnouncementsPage() {
   const { user, data, activeClassId, mutate } = useLms();
   const toast = useToast();
-  const isTeacher = user?.role === 'teacher';
+  const isTeacher = isTeacherRole(user);
 
   const classes = data?.classes || [];
   const announcements = data?.announcements || [];

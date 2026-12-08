@@ -18,9 +18,11 @@ import { MeetingsPage } from './pages/MeetingsPage';
 import { AttendancePage } from './pages/AttendancePage';
 import { AnnouncementsPage } from './pages/AnnouncementsPage';
 import { StudentsPage } from './pages/StudentsPage';
+import { RolesPage } from './pages/RolesPage';
 import { RekapPage } from './pages/RekapPage';
 import { NotificationsPage } from './pages/NotificationsPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { isSuperAdmin, isTeacherRole } from './utils/auth';
 
 const PAGE_TITLES = {
   dashboard: 'Dashboard',
@@ -33,6 +35,7 @@ const PAGE_TITLES = {
   attendance: 'Presensi',
   announcements: 'Pengumuman',
   students: 'Mahasiswa',
+  roles: 'Peran & Pengguna',
   rekap: 'Rekap Excel',
   notifications: 'Notifikasi',
   settings: 'Pengaturan',
@@ -99,9 +102,11 @@ function RouterShell() {
     return <LandingPage onNavigateAuth={navigate} />;
   }
 
-  const isTeacher = user.role === 'teacher';
+  const isTeacher = isTeacherRole(user);
+  const isAdmin = isSuperAdmin(user);
   let activePage = PUBLIC_VIEWS.has(route.page) ? 'dashboard' : route.page;
-  if (!isTeacher && ['students', 'rekap'].includes(activePage)) activePage = 'dashboard';
+  if (!isTeacher && ['students', 'rekap', 'roles'].includes(activePage)) activePage = 'dashboard';
+  if (!isAdmin && activePage === 'roles') activePage = 'dashboard';
 
   const pageTitle =
     activePage === 'settings' && !isTeacher
@@ -130,6 +135,8 @@ function RouterShell() {
         return <AnnouncementsPage />;
       case 'students':
         return <StudentsPage />;
+      case 'roles':
+        return <RolesPage />;
       case 'rekap':
         return <RekapPage />;
       case 'notifications':

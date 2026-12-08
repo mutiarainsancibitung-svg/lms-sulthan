@@ -32,11 +32,12 @@ import { LayoutSwitcher, getGridColsClass, useLayoutCols } from '../components/u
 import { useToast } from '../components/ui/ToastProvider';
 import { downloadWorkbook } from '../utils/exportXlsx';
 import { formatBytes, formatDateTime, parseDate, toInputDateTime } from '../utils/format';
+import { isTeacherRole } from '../utils/auth';
 
 export function AssignmentsPage() {
   const { user, data, activeClassId, mutate } = useLms();
   const toast = useToast();
-  const isTeacher = user?.role === 'teacher';
+  const isTeacher = isTeacherRole(user);
 
   const classes = data?.classes || [];
   const assignments = data?.assignments || [];

@@ -19,10 +19,11 @@ import { ActivityLineChart } from '../components/ui/ActivityLineChart';
 import { LayoutSwitcher, getGridColsClass, useLayoutCols } from '../components/ui/LayoutSwitcher';
 import { getCourseTheme } from '../utils/courseTheme';
 import { formatDateOnly, formatDateTime, getGreeting, parseDate } from '../utils/format';
+import { isTeacherRole } from '../utils/auth';
 
 export function DashboardPage({ onNavigate }) {
   const { user, data } = useLms();
-  const isTeacher = user?.role === 'teacher';
+  const isTeacher = isTeacherRole(user);
   const [courseFilter, setCourseFilter] = useState('all'); // 'all' | 'ongoing' | 'complete'
   const [coursesCols, setCoursesCols] = useLayoutCols('dashboard_courses', 2);
 

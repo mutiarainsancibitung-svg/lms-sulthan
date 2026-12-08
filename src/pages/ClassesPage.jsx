@@ -21,12 +21,19 @@ import { FileDropzone } from '../components/ui/FileDropzone';
 import { LayoutSwitcher, getGridColsClass, useLayoutCols } from '../components/ui/LayoutSwitcher';
 import { useToast } from '../components/ui/ToastProvider';
 import { DESIGNER_THEMES, getCourseTheme } from '../utils/courseTheme';
+import { isSuperAdmin, isTeacherRole } from '../utils/auth';
 
 export function ClassesPage({ onNavigate }) {
   const { user, data, mutate } = useLms();
   const toast = useToast();
-  const isTeacher = user?.role === 'teacher';
+  const isTeacher = isTeacherRole(user);
+  const isAdmin = isSuperAdmin(user);
   const classes = data?.classes || [];
+  const teachers = data?.teachers || [];
+  const teacherMap = useMemo(
+    () => new Map(teachers.map((t) => [Number(t.id), t])),
+    [teachers]
+  );
   const members = data?.class_members || [];
   const materials = data?.material_classes || [];
   const assignmentClasses = data?.assignment_classes || [];
@@ -45,6 +52,7 @@ export function ClassesPage({ onNavigate }) {
     name: '',
     code: '',
     description: '',
+    teacher_id: '',
     theme_color: DESIGNER_THEMES[0].hex,
     logo_url: '',
     background_url: '',
@@ -89,6 +97,7 @@ export function ClassesPage({ onNavigate }) {
       name: '',
       code: '',
       description: '',
+      teacher_id: String(user?.id || ''),
       theme_color: DESIGNER_THEMES[classes.length % DESIGNER_THEMES.length].hex,
       logo_url: '',
       background_url: '',
@@ -106,6 +115,7 @@ export function ClassesPage({ onNavigate }) {
       name: cls.name,
       code: cls.code,
       description: cls.description || '',
+      teacher_id: String(cls.teacher_id || user?.id || ''),
       theme_color: curated.hex,
       logo_url: cls.logo_url || '',
       background_url: cls.background_url || '',
@@ -281,6 +291,11 @@ export function ClassesPage({ onNavigate }) {
                   <h3 className="text-base font-extrabold text-slate-800 leading-snug line-clamp-2 group-hover:text-emerald-700 transition-colors">
                     {cls.name}
                   </h3>
+                  {isAdmin && teacherMap.get(Number(cls.teacher_id)) && (
+                    <p className="text-[11px] font-semibold text-emerald-700 mt-1 truncate">
+                      Pengampu: {teacherMap.get(Number(cls.teacher_id)).name}
+                    </p>
+                  )}
 
                   <div className="flex flex-wrap items-center gap-3 text-[11px] font-semibold text-slate-400 mt-3">
                     <span className="inline-flex items-center gap-1">
@@ -397,6 +412,23 @@ export function ClassesPage({ onNavigate }) {
               />
             </div>
           </div>
+
+          {isAdmin && teachers.length > 0 && (
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">Dosen / Guru Pengampu</label>
+              <select
+                value={form.teacher_id}
+                onChange={(e) => setForm({ ...form, teacher_id: e.target.value })}
+                className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-xl bg-white focus:outline-none focus:border-emerald-500"
+              >
+                {teachers.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name} (@{t.username})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           <div>
             <label className="block text-xs font-bold text-slate-700 mb-1.5">Deskripsi / Referensi Mata Kuliah</label>

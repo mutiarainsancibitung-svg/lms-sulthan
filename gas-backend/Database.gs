@@ -3,7 +3,7 @@
  */
 var TABLE_SCHEMAS = {
   settings: ['key', 'value'],
-  users: ['id', 'username', 'password_hash', 'initial_password', 'name', 'email', 'student_no', 'role', 'is_active', 'created_at', 'auth_v2_hash', 'verification_status'],
+  users: ['id', 'username', 'password_hash', 'initial_password', 'name', 'email', 'student_no', 'role', 'is_active', 'created_at', 'auth_v2_hash', 'verification_status', 'created_by'],
   classes: ['id', 'teacher_id', 'name', 'code', 'description', 'theme_color', 'logo_url', 'background_url', 'created_at'],
   class_members: ['class_id', 'student_id', 'joined_at'],
   announcements: ['id', 'teacher_id', 'title', 'body', 'link', 'created_at'],
@@ -30,7 +30,7 @@ var NUMERIC_FIELDS = {
   is_active: true, allow_late: true, is_read: true, file_size: true, used: true,
   duration_minutes: true, attendance_open_before_minutes: true, attendance_close_after_minutes: true,
   require_location: true, attendance_require_location: true, radius_m: true, attendance_radius_m: true,
-  reminder_24h: true, reminder_1h: true, meeting_number: true, calendar_sequence: true
+  reminder_24h: true, reminder_1h: true, meeting_number: true, calendar_sequence: true, created_by: true
 };
 
 var FLOAT_FIELDS = {

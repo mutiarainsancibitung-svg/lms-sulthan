@@ -66,19 +66,57 @@ function verifyToken_(token) {
   }
 }
 
+function isSuperAdmin_(u) {
+  if (!u) return false;
+  var r = String(u.role || '').toLowerCase();
+  return r === 'admin' || r === 'super_admin' || (r === 'teacher' && String(u.username || '').toLowerCase() === 'admin');
+}
+
+function isStaffRole_(u) {
+  if (!u) return false;
+  var r = String(u.role || '').toLowerCase();
+  return r === 'admin' || r === 'super_admin' || r === 'teacher';
+}
+
+function canManageOwned_(user, ownerId) {
+  return isSuperAdmin_(user) || Number(ownerId) === Number(user && user.id);
+}
+
+function canManageStudent_(user, stu, allClasses, allMembers) {
+  if (!user || !stu) return false;
+  if (isSuperAdmin_(user)) return true;
+  var uid = Number(user.id);
+  if (Number(stu.created_by) === uid) return true;
+  var myClassIds = {};
+  for (var i = 0; i < allClasses.length; i++) {
+    if (Number(allClasses[i].teacher_id) === uid) myClassIds[Number(allClasses[i].id)] = true;
+  }
+  for (var j = 0; j < allMembers.length; j++) {
+    if (Number(allMembers[j].student_id) === Number(stu.id) && myClassIds[Number(allMembers[j].class_id)]) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function sanitizeUser_(u) {
   if (!u) return null;
   var rawActive = u.is_active === '' || u.is_active === null || u.is_active === undefined ? 1 : Number(u.is_active);
   var verStatus = rawActive === -1 || String(u.verification_status || '') === 'pending' ? 'pending' : 'verified';
+  var superAdmin = isSuperAdmin_(u);
+  var rawRole = String(u.role || 'student').toLowerCase();
+  var normRole = superAdmin ? 'admin' : (rawRole === 'teacher' ? 'teacher' : 'student');
   return {
     id: Number(u.id),
     username: String(u.username || ''),
     name: String(u.name || ''),
     email: String(u.email || ''),
     student_no: String(u.student_no || ''),
-    role: String(u.role || 'student'),
+    role: normRole,
+    is_super_admin: superAdmin,
     is_active: rawActive,
     verification_status: verStatus,
+    created_by: u.created_by ? Number(u.created_by) : null,
     created_at: String(u.created_at || '')
   };
 }

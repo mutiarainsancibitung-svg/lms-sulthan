@@ -159,51 +159,70 @@ function buildBootstrapData_(user) {
     .sort(function(a, b) { return parseTs_(b.created_at) - parseTs_(a.created_at); })
     .slice(0, 200);
 
-  if (user.role === 'teacher') {
-    var classes = allClasses.filter(function(c) { return Number(c.teacher_id) === uid; });
+  if (isStaffRole_(user)) {
+    var superAdmin = isSuperAdmin_(user);
+    var classes = superAdmin
+      ? allClasses
+      : allClasses.filter(function(c) { return Number(c.teacher_id) === uid; });
     var classIds = {};
     classes.forEach(function(c) { classIds[Number(c.id)] = true; });
+
+    var myMemberStudentIds = {};
+    allMembers.forEach(function(cm) {
+      if (classIds[Number(cm.class_id)]) myMemberStudentIds[Number(cm.student_id)] = true;
+    });
+
     var allStuSanitized = allUsers.filter(function(u) { return u.role === 'student'; }).map(sanitizeUser_);
     var pendingIds = {};
     var pending_students = [];
     var students = [];
     allStuSanitized.forEach(function(s) {
+      var sidNum = Number(s.id);
+      var reqCids = allMembers
+        .filter(function(cm) { return Number(cm.student_id) === sidNum; })
+        .map(function(cm) { return Number(cm.class_id); });
       if (s.verification_status === 'pending') {
-        pendingIds[Number(s.id)] = true;
-        s.requested_class_ids = allMembers
-          .filter(function(cm) { return Number(cm.student_id) === Number(s.id); })
-          .map(function(cm) { return Number(cm.class_id); });
-        pending_students.push(s);
+        pendingIds[sidNum] = true;
+        var canSeePending = superAdmin || Number(s.created_by) === uid || reqCids.some(function(rcid) { return classIds[rcid]; });
+        if (canSeePending) {
+          s.requested_class_ids = reqCids;
+          pending_students.push(s);
+        }
       } else {
-        students.push(s);
+        var canSeeActive = superAdmin || myMemberStudentIds[sidNum] || Number(s.created_by) === uid;
+        if (canSeeActive) students.push(s);
       }
     });
     var class_members = allMembers.filter(function(cm) { return classIds[Number(cm.class_id)] && !pendingIds[Number(cm.student_id)]; });
 
-    var announcements = allAnns.filter(function(a) { return Number(a.teacher_id) === uid; });
+    var announcements = superAdmin ? allAnns : allAnns.filter(function(a) { return Number(a.teacher_id) === uid; });
     var annIds = {};
     announcements.forEach(function(a) { annIds[Number(a.id)] = true; });
-    var announcement_classes = allAnnCls.filter(function(ac) { return annIds[Number(ac.announcement_id)]; });
+    var announcement_classes = superAdmin ? allAnnCls : allAnnCls.filter(function(ac) { return annIds[Number(ac.announcement_id)]; });
 
-    var materials = allMats.filter(function(m) { return Number(m.teacher_id) === uid; });
+    var materials = superAdmin ? allMats : allMats.filter(function(m) { return Number(m.teacher_id) === uid; });
     var matIds = {};
     materials.forEach(function(m) { matIds[Number(m.id)] = true; });
-    var material_classes = allMatCls.filter(function(mc) { return matIds[Number(mc.material_id)]; });
+    var material_classes = superAdmin ? allMatCls : allMatCls.filter(function(mc) { return matIds[Number(mc.material_id)]; });
 
-    var assignments = allAssigns.filter(function(a) { return Number(a.teacher_id) === uid; });
+    var assignments = superAdmin ? allAssigns : allAssigns.filter(function(a) { return Number(a.teacher_id) === uid; });
     var assignIds = {};
     assignments.forEach(function(a) { assignIds[Number(a.id)] = true; });
-    var assignment_classes = allAssignCls.filter(function(ac) { return assignIds[Number(ac.assignment_id)]; });
-    var submissions = allSubs.filter(function(s) { return assignIds[Number(s.assignment_id)]; });
-    var assignment_returns = allReturns.filter(function(r) { return assignIds[Number(r.assignment_id)]; });
+    var assignment_classes = superAdmin ? allAssignCls : allAssignCls.filter(function(ac) { return assignIds[Number(ac.assignment_id)]; });
+    var submissions = superAdmin ? allSubs : allSubs.filter(function(s) { return assignIds[Number(s.assignment_id)]; });
+    var assignment_returns = superAdmin ? allReturns : allReturns.filter(function(r) { return assignIds[Number(r.assignment_id)]; });
 
-    var meeting_templates = allTpls.filter(function(t) { return Number(t.teacher_id) === uid; });
-    var meetings = allMeetings.filter(function(m) { return Number(m.teacher_id) === uid; });
-    var attendance_sessions = allSessions.filter(function(s) { return Number(s.teacher_id) === uid; });
+    var meeting_templates = superAdmin ? allTpls : allTpls.filter(function(t) { return Number(t.teacher_id) === uid; });
+    var meetings = superAdmin ? allMeetings : allMeetings.filter(function(m) { return Number(m.teacher_id) === uid; });
+    var attendance_sessions = superAdmin ? allSessions : allSessions.filter(function(s) { return Number(s.teacher_id) === uid; });
     var sessIds = {};
     attendance_sessions.forEach(function(s) { sessIds[Number(s.id)] = true; });
-    var attendances = allAtts.filter(function(a) { return sessIds[Number(a.session_id)]; });
-    var discussions = allDisc.filter(function(d) { return classIds[Number(d.class_id)] || Number(d.sender_id) === uid || Number(d.recipient_id) === uid; });
+    var attendances = superAdmin ? allAtts : allAtts.filter(function(a) { return sessIds[Number(a.session_id)]; });
+    var discussions = superAdmin
+      ? allDisc
+      : allDisc.filter(function(d) { return classIds[Number(d.class_id)] || Number(d.sender_id) === uid || Number(d.recipient_id) === uid; });
+    var managed_users = superAdmin ? allUsers.map(sanitizeUser_) : [];
+    var teachers = superAdmin ? allUsers.filter(isStaffRole_).map(sanitizeUser_) : [];
 
     return {
       user: sanitizeUser_(user),
@@ -213,6 +232,8 @@ function buildBootstrapData_(user) {
       students: students,
       pending_students: pending_students,
       participants: students,
+      managed_users: managed_users,
+      teachers: teachers,
       announcements: announcements,
       announcement_classes: announcement_classes,
       materials: materials,
@@ -506,7 +527,10 @@ function dispatchAction_(action, body) {
   if (!currentUser) return { ok: false, status: 401, error: 'Akun tidak ditemukan atau nonaktif.' };
 
   var requireTeacher = function() {
-    if (currentUser.role !== 'teacher') throw new Error('Akses khusus dosen/admin.');
+    if (!isStaffRole_(currentUser)) throw new Error('Akses khusus guru/admin.');
+  };
+  var requireSuperAdmin = function() {
+    if (!isSuperAdmin_(currentUser)) throw new Error('Akses khusus Super Admin.');
   };
 
   if (action === 'bootstrap_data' || action === 'auth_me') {
@@ -555,7 +579,7 @@ function dispatchAction_(action, body) {
   }
 
   if (action === 'settings_update') {
-    requireTeacher();
+    requireSuperAdmin();
     var appName = String(payload.app_name || '').trim();
     var instName = String(payload.institution_name || '').trim();
     var logoUrl = String(payload.logo_url || '').trim();
@@ -570,7 +594,7 @@ function dispatchAction_(action, body) {
   }
 
   if (action === 'settings_reset_identity') {
-    requireTeacher();
+    requireSuperAdmin();
     setSettingRow_('app_name', 'LMS SULTHAN');
     setSettingRow_('institution_name', 'PGMI - UIN Syarif Hidayatullah Jakarta');
     setSettingRow_('logo_url', 'https://drive.google.com/file/d/1Iw4pWQppS-EAzGsstrWSGmOykBzi-bzr/view?usp=sharing');
@@ -597,21 +621,23 @@ function dispatchAction_(action, body) {
         throw new Error('Kode kelas sudah digunakan.');
       }
     }
+    var reqOwnerId = isSuperAdmin_(currentUser) && payload.teacher_id ? Number(payload.teacher_id) : Number(currentUser.id);
     if (cid) {
       var foundCls = null;
       for (var cj = 0; cj < classes.length; cj++) {
-        if (Number(classes[cj].id) === cid && Number(classes[cj].teacher_id) === Number(currentUser.id)) {
+        if (Number(classes[cj].id) === cid && canManageOwned_(currentUser, classes[cj].teacher_id)) {
           foundCls = classes[cj];
           break;
         }
       }
-      if (!foundCls) throw new Error('Kelas tidak ditemukan.');
+      if (!foundCls) throw new Error('Kelas tidak ditemukan atau Anda tidak memiliki akses.');
       foundCls.name = cname; foundCls.code = ccode; foundCls.description = cdesc;
       foundCls.theme_color = ccolor; foundCls.logo_url = clogo; foundCls.background_url = cbg;
+      if (isSuperAdmin_(currentUser) && payload.teacher_id) foundCls.teacher_id = reqOwnerId;
     } else {
       classes.push({
         id: nextId_(classes),
-        teacher_id: Number(currentUser.id),
+        teacher_id: reqOwnerId,
         name: cname,
         code: ccode,
         description: cdesc,
@@ -629,8 +655,8 @@ function dispatchAction_(action, body) {
     requireTeacher();
     var delCid = Number(payload.id);
     var classesD = readTable_('classes');
-    var targetCls = classesD.find(function(c) { return Number(c.id) === delCid && Number(c.teacher_id) === Number(currentUser.id); });
-    if (!targetCls) throw new Error('Kelas tidak ditemukan.');
+    var targetCls = classesD.find(function(c) { return Number(c.id) === delCid && canManageOwned_(currentUser, c.teacher_id); });
+    if (!targetCls) throw new Error('Kelas tidak ditemukan atau Anda tidak memiliki akses.');
     notifyClassStudents_([delCid], 'class.deleted', 'Kelas dihapus: ' + targetCls.name, 'Pengajar telah menghapus kelas ini dari LMS.', '/classes');
     writeTable_('classes', classesD.filter(function(c) { return Number(c.id) !== delCid; }));
     writeTable_('class_members', readTable_('class_members').filter(function(cm) { return Number(cm.class_id) !== delCid; }));
@@ -642,9 +668,11 @@ function dispatchAction_(action, body) {
 
   if (action === 'class_add_member') {
     requireTeacher();
-    var membersA = readTable_('class_members');
     var cidA = Number(payload.class_id);
     var sidA = Number(payload.student_id);
+    var clsAddTarget = readTable_('classes').find(function(c) { return Number(c.id) === cidA && canManageOwned_(currentUser, c.teacher_id); });
+    if (!clsAddTarget) throw new Error('Kelas tidak ditemukan atau Anda tidak memiliki akses.');
+    var membersA = readTable_('class_members');
     if (!membersA.some(function(cm) { return Number(cm.class_id) === cidA && Number(cm.student_id) === sidA; })) {
       membersA.push({ class_id: cidA, student_id: sidA, joined_at: nowSql_() });
       writeTable_('class_members', membersA);
@@ -656,6 +684,8 @@ function dispatchAction_(action, body) {
     requireTeacher();
     var cidR = Number(payload.class_id);
     var sidR = Number(payload.student_id);
+    var clsRemTarget = readTable_('classes').find(function(c) { return Number(c.id) === cidR && canManageOwned_(currentUser, c.teacher_id); });
+    if (!clsRemTarget) throw new Error('Kelas tidak ditemukan atau Anda tidak memiliki akses.');
     writeTable_('class_members', readTable_('class_members').filter(function(cm) {
       return !(Number(cm.class_id) === cidR && Number(cm.student_id) === sidR);
     }));
@@ -671,6 +701,8 @@ function dispatchAction_(action, body) {
     var sClass = Number(payload.class_id || 0);
     var sPass = String(payload.password || '').trim() || ('Mhs@' + Math.floor(100000 + Math.random() * 899999));
     if (!sName || !sUser || !sMail || !sClass) throw new Error('Nama, username, email, dan kelas wajib.');
+    var sTargetCls = readTable_('classes').find(function(c) { return Number(c.id) === sClass && canManageOwned_(currentUser, c.teacher_id); });
+    if (!sTargetCls) throw new Error('Kelas tidak ditemukan atau Anda tidak memiliki akses.');
     if (allUsers.some(function(u) { return String(u.username).toLowerCase() === sUser.toLowerCase() || String(u.email || '').toLowerCase() === sMail; })) {
       throw new Error('Username atau email sudah digunakan.');
     }
@@ -678,7 +710,7 @@ function dispatchAction_(action, body) {
     allUsers.push({
       id: newUid, username: sUser, password_hash: '', auth_v2_hash: hashPasswordV2_(sPass),
       initial_password: sPass, name: sName, email: sMail, student_no: sNo,
-      role: 'student', is_active: 1, created_at: nowSql_()
+      role: 'student', is_active: 1, verification_status: 'verified', created_by: Number(currentUser.id), created_at: nowSql_()
     });
     writeTable_('users', allUsers);
     var cms = readTable_('class_members');
@@ -692,7 +724,7 @@ function dispatchAction_(action, body) {
   if (action === 'student_import') {
     requireTeacher();
     var importRows = payload.rows || [];
-    var clsList = readTable_('classes').filter(function(c) { return Number(c.teacher_id) === Number(currentUser.id); });
+    var clsList = readTable_('classes').filter(function(c) { return canManageOwned_(currentUser, c.teacher_id); });
     var clsByCode = {};
     clsList.forEach(function(c) { clsByCode[String(c.code).toUpperCase()] = c; });
     var cmList = readTable_('class_members');
@@ -719,7 +751,7 @@ function dispatchAction_(action, body) {
       allUsers.push({
         id: rId, username: rUser, password_hash: '', auth_v2_hash: hashPasswordV2_(rPass),
         initial_password: rPass, name: rName, email: rMail, student_no: String(r.student_no || '').trim(),
-        role: 'student', is_active: 1, created_at: nowSql_()
+        role: 'student', is_active: 1, verification_status: 'verified', created_by: Number(currentUser.id), created_at: nowSql_()
       });
       cmList.push({ class_id: Number(rCls.id), student_id: rId, joined_at: nowSql_() });
       okCount++;
@@ -735,7 +767,9 @@ function dispatchAction_(action, body) {
   if (action === 'student_update') {
     requireTeacher();
     var targetStu = allUsers.find(function(u) { return Number(u.id) === Number(payload.student_id) && u.role === 'student'; });
-    if (!targetStu) throw new Error('Peserta tidak ditemukan.');
+    if (!targetStu || !canManageStudent_(currentUser, targetStu, readTable_('classes'), readTable_('class_members'))) {
+      throw new Error('Peserta tidak ditemukan atau bukan peserta kelas Anda.');
+    }
     if (payload.name) targetStu.name = String(payload.name).trim();
     if (payload.student_no !== undefined) targetStu.student_no = String(payload.student_no).trim();
     if (payload.email) targetStu.email = String(payload.email).trim().toLowerCase();
@@ -746,7 +780,9 @@ function dispatchAction_(action, body) {
   if (action === 'student_reset_password') {
     requireTeacher();
     var rstStu = allUsers.find(function(u) { return Number(u.id) === Number(payload.student_id) && u.role === 'student'; });
-    if (!rstStu) throw new Error('Peserta tidak ditemukan.');
+    if (!rstStu || !canManageStudent_(currentUser, rstStu, readTable_('classes'), readTable_('class_members'))) {
+      throw new Error('Peserta tidak ditemukan atau bukan peserta kelas Anda.');
+    }
     var np = String(payload.new_password || '').trim() || ('Reset@' + Math.floor(100000 + Math.random() * 899999));
     if (np.length < 8) throw new Error('Password minimal 8 karakter.');
     rstStu.auth_v2_hash = hashPasswordV2_(np);
@@ -765,21 +801,25 @@ function dispatchAction_(action, body) {
     var allVerClasses = readTable_('classes');
     var verClsMap = {};
     allVerClasses.forEach(function(c) { verClsMap[Number(c.id)] = c; });
-    if (targetClsId > 0 && !verClsMap[targetClsId]) throw new Error('Kelas tujuan tidak ditemukan.');
+    if (targetClsId > 0) {
+      if (!verClsMap[targetClsId] || !canManageOwned_(currentUser, verClsMap[targetClsId].teacher_id)) {
+        throw new Error('Kelas tujuan tidak ditemukan atau Anda tidak memiliki akses.');
+      }
+    }
 
     var verMembers = readTable_('class_members');
     var missingNames = [];
     var matchedStudents = [];
     verIds.forEach(function(sid) {
       var s = allUsers.find(function(u) { return Number(u.id) === sid && u.role === 'student'; });
-      if (!s) return;
+      if (!s || !canManageStudent_(currentUser, s, allVerClasses, verMembers)) return;
       matchedStudents.push(s);
       if (targetClsId === 0) {
         var hasClass = verMembers.some(function(cm) { return Number(cm.student_id) === sid; });
         if (!hasClass) missingNames.push(s.name);
       }
     });
-    if (!matchedStudents.length) throw new Error('Pendaftar tidak ditemukan.');
+    if (!matchedStudents.length) throw new Error('Pendaftar tidak ditemukan atau di luar wewenang kelas Anda.');
     if (missingNames.length) {
       throw new Error('Pendaftar berikut belum memiliki kelas: ' + missingNames.join(', ') + '. Pilih kelas tujuan terlebih dahulu.');
     }
@@ -811,20 +851,29 @@ function dispatchAction_(action, body) {
     requireTeacher();
     var rejIds = (payload.student_ids || (payload.student_id ? [payload.student_id] : [])).map(Number).filter(Boolean);
     if (!rejIds.length) throw new Error('Pilih minimal satu pendaftar untuk ditolak.');
+    var rejClsList = readTable_('classes');
+    var rejCmList = readTable_('class_members');
     var rejSet = {};
-    rejIds.forEach(function(rid) { rejSet[rid] = true; });
+    rejIds.forEach(function(rid) {
+      var stuObj = allUsers.find(function(u) { return Number(u.id) === rid && u.role === 'student'; });
+      if (stuObj && canManageStudent_(currentUser, stuObj, rejClsList, rejCmList)) {
+        rejSet[rid] = true;
+      }
+    });
     writeTable_('users', allUsers.filter(function(u) { return !(rejSet[Number(u.id)] && u.role === 'student'); }));
-    writeTable_('class_members', readTable_('class_members').filter(function(cm) { return !rejSet[Number(cm.student_id)]; }));
+    writeTable_('class_members', rejCmList.filter(function(cm) { return !rejSet[Number(cm.student_id)]; }));
     writeTable_('notifications', readTable_('notifications').filter(function(n) { return !rejSet[Number(n.user_id)]; }));
     var rejBoot = buildBootstrapData_(currentUser);
-    rejBoot.rejectedCount = rejIds.length;
+    rejBoot.rejectedCount = Object.keys(rejSet).length;
     return { ok: true, data: rejBoot };
   }
 
   if (action === 'student_toggle_active') {
     requireTeacher();
     var togStu = allUsers.find(function(u) { return Number(u.id) === Number(payload.student_id) && u.role === 'student'; });
-    if (!togStu) throw new Error('Peserta tidak ditemukan.');
+    if (!togStu || !canManageStudent_(currentUser, togStu, readTable_('classes'), readTable_('class_members'))) {
+      throw new Error('Peserta tidak ditemukan atau bukan peserta kelas Anda.');
+    }
     togStu.is_active = Number(togStu.is_active) === 1 ? 0 : 1;
     togStu.verification_status = 'verified';
     writeTable_('users', allUsers);
@@ -834,6 +883,10 @@ function dispatchAction_(action, body) {
   if (action === 'student_delete') {
     requireTeacher();
     var delSid = Number(payload.student_id);
+    var delStu = allUsers.find(function(u) { return Number(u.id) === delSid && u.role === 'student'; });
+    if (!delStu || !canManageStudent_(currentUser, delStu, readTable_('classes'), readTable_('class_members'))) {
+      throw new Error('Peserta tidak ditemukan atau bukan peserta kelas Anda.');
+    }
     writeTable_('users', allUsers.filter(function(u) { return !(Number(u.id) === delSid && u.role === 'student'); }));
     writeTable_('class_members', readTable_('class_members').filter(function(cm) { return Number(cm.student_id) !== delSid; }));
     writeTable_('submissions', readTable_('submissions').filter(function(s) { return Number(s.student_id) !== delSid; }));
@@ -845,7 +898,11 @@ function dispatchAction_(action, body) {
 
   if (action === 'student_export_passwords') {
     requireTeacher();
-    var rowsExp = allUsers.filter(function(u) { return u.role === 'student'; }).map(function(s) {
+    var expClasses = readTable_('classes');
+    var expMembers = readTable_('class_members');
+    var rowsExp = allUsers.filter(function(u) {
+      return u.role === 'student' && canManageStudent_(currentUser, u, expClasses, expMembers);
+    }).map(function(s) {
       var stLabel = Number(s.is_active) === -1 || String(s.verification_status || '') === 'pending'
         ? 'Menunggu Verifikasi'
         : Number(s.is_active) === 1
@@ -872,7 +929,7 @@ function dispatchAction_(action, body) {
     if (!aTitle || !aBody || !aCids.length) throw new Error('Judul, isi, dan minimal satu kelas wajib.');
 
     if (aid) {
-      var exAnn = anns.find(function(a) { return Number(a.id) === aid && Number(a.teacher_id) === Number(currentUser.id); });
+      var exAnn = anns.find(function(a) { return Number(a.id) === aid && canManageOwned_(currentUser, a.teacher_id); });
       if (!exAnn) throw new Error('Pengumuman tidak ditemukan.');
       exAnn.title = aTitle; exAnn.body = aBody; exAnn.link = aLink;
       annCls = annCls.filter(function(ac) { return Number(ac.announcement_id) !== aid; });
@@ -935,7 +992,7 @@ function dispatchAction_(action, body) {
     }
 
     if (mid) {
-      var exMat = mats.find(function(m) { return Number(m.id) === mid && Number(m.teacher_id) === Number(currentUser.id); });
+      var exMat = mats.find(function(m) { return Number(m.id) === mid && canManageOwned_(currentUser, m.teacher_id); });
       if (!exMat) throw new Error('Materi tidak ditemukan.');
       exMat.title = mTitle; exMat.description = mDesc; exMat.url = mUrl; exMat.material_type = mType;
       exMat.drive_file_id = mDriveId; exMat.file_name = mFileName; exMat.file_mime = mFileMime; exMat.file_size = mFileSize;
@@ -981,7 +1038,7 @@ function dispatchAction_(action, body) {
     if (!asTitle || !asDue || !asCids.length) throw new Error('Judul, tenggat, dan minimal satu kelas wajib.');
 
     if (asId) {
-      var exAs = assigns.find(function(a) { return Number(a.id) === asId && Number(a.teacher_id) === Number(currentUser.id); });
+      var exAs = assigns.find(function(a) { return Number(a.id) === asId && canManageOwned_(currentUser, a.teacher_id); });
       if (!exAs) throw new Error('Tugas tidak ditemukan.');
       exAs.title = asTitle; exAs.description = asDesc; exAs.due_at = asDue; exAs.allow_late = asLate;
       assignCls = assignCls.filter(function(ac) { return Number(ac.assignment_id) !== asId; });
@@ -1242,7 +1299,7 @@ function dispatchAction_(action, body) {
   if (action === 'meeting_import') {
     requireTeacher();
     var mRows = payload.rows || [];
-    var allC = readTable_('classes').filter(function(c) { return Number(c.teacher_id) === Number(currentUser.id); });
+    var allC = readTable_('classes').filter(function(c) { return canManageOwned_(currentUser, c.teacher_id); });
     var cByCode = {}; allC.forEach(function(c) { cByCode[String(c.code).toUpperCase()] = c; });
     var meetsI = readTable_('meetings');
     var mOk = 0, mSkip = 0;
@@ -1381,17 +1438,105 @@ function dispatchAction_(action, body) {
   }
 
   if (action === 'backup_export') {
-    requireTeacher();
+    requireSuperAdmin();
     var allTables = {};
     Object.keys(TABLE_SCHEMAS).forEach(function(t) { allTables[t] = readTable_(t); });
     return { ok: true, data: { app: 'lms_sulthan_v2', exported_at: nowSql_(), tables: allTables } };
   }
 
   if (action === 'backup_restore') {
-    requireTeacher();
+    requireSuperAdmin();
     var tData = payload.tables;
     if (!tData || !tData.users) throw new Error('Format backup tidak valid.');
     Object.keys(TABLE_SCHEMAS).forEach(function(t) { writeTable_(t, tData[t] || []); });
+    return { ok: true, data: buildBootstrapData_(currentUser) };
+  }
+
+  if (action === 'user_role_create') {
+    requireSuperAdmin();
+    var urName = String(payload.name || '').trim();
+    var urUser = String(payload.username || '').trim();
+    var urMail = String(payload.email || '').trim().toLowerCase();
+    var urNo = String(payload.student_no || '').trim();
+    var urRoleRaw = String(payload.role || 'teacher').toLowerCase();
+    var urRole = urRoleRaw === 'admin' ? 'admin' : (urRoleRaw === 'student' ? 'student' : 'teacher');
+    var urPass = String(payload.password || '').trim() || ('Lms@' + Math.floor(100000 + Math.random() * 899999));
+    if (!urName || !urUser || urMail.indexOf('@') < 1) throw new Error('Nama, username, dan email valid wajib diisi.');
+    if (urPass.length < 8) throw new Error('Password minimal 8 karakter.');
+    if (allUsers.some(function(u) { return String(u.username || '').toLowerCase() === urUser.toLowerCase() || String(u.email || '').toLowerCase() === urMail; })) {
+      throw new Error('Username atau email sudah terdaftar.');
+    }
+    var newUrId = nextId_(allUsers);
+    allUsers.push({
+      id: newUrId, username: urUser, password_hash: '', auth_v2_hash: hashPasswordV2_(urPass),
+      initial_password: urRole === 'student' ? urPass : null, name: urName, email: urMail,
+      student_no: urNo, role: urRole, is_active: 1, verification_status: 'verified',
+      created_by: Number(currentUser.id), created_at: nowSql_()
+    });
+    writeTable_('users', allUsers);
+    var urCreateBoot = buildBootstrapData_(currentUser);
+    urCreateBoot.createdPassword = urPass;
+    return { ok: true, data: urCreateBoot };
+  }
+
+  if (action === 'user_role_save') {
+    requireSuperAdmin();
+    var targetUId = Number(payload.user_id);
+    var targetU = allUsers.find(function(u) { return Number(u.id) === targetUId; });
+    if (!targetU) throw new Error('Pengguna tidak ditemukan.');
+    var nextRoleRaw = String(payload.role || targetU.role || 'teacher').toLowerCase();
+    var nextRole = nextRoleRaw === 'admin' ? 'admin' : (nextRoleRaw === 'student' ? 'student' : 'teacher');
+    var isPrimaryAdmin = String(targetU.username || '').toLowerCase() === 'admin' || Number(targetU.id) === Number(currentUser.id);
+    if (isPrimaryAdmin && nextRole !== 'admin') {
+      throw new Error('Akun Super Admin utama atau akun yang sedang login tidak dapat diturunkan perannya.');
+    }
+    if (payload.is_active !== undefined && isPrimaryAdmin && Number(payload.is_active) !== 1) {
+      throw new Error('Akun Super Admin utama tidak dapat dinonaktifkan.');
+    }
+    if (payload.name) targetU.name = String(payload.name).trim();
+    if (payload.student_no !== undefined) targetU.student_no = String(payload.student_no).trim();
+    if (payload.email) {
+      var nxtMail = String(payload.email).trim().toLowerCase();
+      if (allUsers.some(function(u) { return String(u.email || '').toLowerCase() === nxtMail && Number(u.id) !== targetUId; })) {
+        throw new Error('Email sudah dipakai oleh pengguna lain.');
+      }
+      targetU.email = nxtMail;
+    }
+    targetU.role = nextRole;
+    if (payload.is_active !== undefined) {
+      targetU.is_active = Number(payload.is_active) === 1 ? 1 : 0;
+      targetU.verification_status = 'verified';
+    }
+    writeTable_('users', allUsers);
+    return { ok: true, data: buildBootstrapData_(currentUser) };
+  }
+
+  if (action === 'user_role_reset_password') {
+    requireSuperAdmin();
+    var rUId = Number(payload.user_id);
+    var rTarget = allUsers.find(function(u) { return Number(u.id) === rUId; });
+    if (!rTarget) throw new Error('Pengguna tidak ditemukan.');
+    var nextPwd = String(payload.new_password || '').trim() || ('Reset@' + Math.floor(100000 + Math.random() * 899999));
+    if (nextPwd.length < 8) throw new Error('Password minimal 8 karakter.');
+    rTarget.auth_v2_hash = hashPasswordV2_(nextPwd);
+    if (rTarget.role === 'student') rTarget.initial_password = nextPwd;
+    writeTable_('users', allUsers);
+    var rUBoot = buildBootstrapData_(currentUser);
+    rUBoot.newPassword = nextPwd;
+    return { ok: true, data: rUBoot };
+  }
+
+  if (action === 'user_role_delete') {
+    requireSuperAdmin();
+    var dUId = Number(payload.user_id);
+    var dTarget = allUsers.find(function(u) { return Number(u.id) === dUId; });
+    if (!dTarget) throw new Error('Pengguna tidak ditemukan.');
+    if (Number(dTarget.id) === Number(currentUser.id) || String(dTarget.username || '').toLowerCase() === 'admin') {
+      throw new Error('Akun Super Admin utama atau akun yang sedang login tidak dapat dihapus.');
+    }
+    writeTable_('users', allUsers.filter(function(u) { return Number(u.id) !== dUId; }));
+    writeTable_('class_members', readTable_('class_members').filter(function(cm) { return Number(cm.student_id) !== dUId; }));
+    writeTable_('notifications', readTable_('notifications').filter(function(n) { return Number(n.user_id) !== dUId; }));
     return { ok: true, data: buildBootstrapData_(currentUser) };
   }
 

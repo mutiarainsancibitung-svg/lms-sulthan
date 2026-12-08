@@ -33,11 +33,12 @@ import {
   parseDate,
   toInputDateTime,
 } from '../utils/format';
+import { isTeacherRole } from '../utils/auth';
 
 export function MeetingsPage({ onNavigate }) {
   const { user, data, settings, activeClassId, mutate } = useLms();
   const toast = useToast();
-  const isTeacher = user?.role === 'teacher';
+  const isTeacher = isTeacherRole(user);
 
   const classes = data?.classes || [];
   const meetings = data?.meetings || [];

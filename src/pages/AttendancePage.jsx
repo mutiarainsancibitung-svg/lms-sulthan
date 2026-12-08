@@ -25,11 +25,12 @@ import {
   parseDate,
   toInputDateTime,
 } from '../utils/format';
+import { isTeacherRole } from '../utils/auth';
 
 export function AttendancePage({ onNavigate }) {
   const { user, data, activeClassId, mutate } = useLms();
   const toast = useToast();
-  const isTeacher = user?.role === 'teacher';
+  const isTeacher = isTeacherRole(user);
 
   const classes = data?.classes || [];
   const sessions = data?.attendance_sessions || [];

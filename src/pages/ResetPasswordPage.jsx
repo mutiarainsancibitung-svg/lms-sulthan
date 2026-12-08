@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
 import { motion } from 'framer-motion';
-import { ArrowLeft, Mail, KeyRound, Lock, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { ArrowLeft, Mail, KeyRound, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { apiCall } from '../utils/api';
 import { Button } from '../components/ui/Button';
+import { PasswordInput } from '../components/ui/PasswordInput';
 import { useToast } from '../components/ui/ToastProvider';
 
 export function ResetPasswordPage({ onNavigateAuth }) {
@@ -134,18 +135,14 @@ export function ResetPasswordPage({ onNavigateAuth }) {
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">Password Baru (min. 8 karakter)</label>
-                <div className="relative">
-                  <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="password"
-                    required
-                    minLength={8}
-                    value={newPassword}
-                    onChange={(e) => setNewPassword(e.target.value)}
-                    placeholder="Minimal 8 karakter"
-                    className="w-full pl-9 pr-3 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl"
-                  />
-                </div>
+                <PasswordInput
+                  required
+                  minLength={8}
+                  autoComplete="new-password"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder="Minimal 8 karakter"
+                />
               </div>
 
               <div className="flex gap-2">

@@ -28,6 +28,7 @@ import { useLms } from '../../context/LmsContext';
 import { imageSourceUrl, formatDateTime } from '../../utils/format';
 import { Modal } from '../ui/Modal';
 import { Button } from '../ui/Button';
+import { LiveClock } from '../ui/LiveClock';
 import { useToast } from '../ui/ToastProvider';
 
 export function AppShell({ activePage, onNavigate, pageTitle, children }) {
@@ -278,9 +279,12 @@ export function AppShell({ activePage, onNavigate, pageTitle, children }) {
               )}
             </div>
 
-            <div className="flex items-center gap-2.5">
+            <div className="flex items-center gap-2 sm:gap-2.5">
+              {/* Live Hari, Tanggal & Jam */}
+              <LiveClock className="hidden md:inline-flex" />
+
               {/* Search Bar */}
-              <div className="relative hidden sm:block w-52 md:w-64">
+              <div className="relative hidden sm:block w-44 lg:w-56">
                 <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="text"
@@ -393,6 +397,10 @@ export function AppShell({ activePage, onNavigate, pageTitle, children }) {
                 </div>
               </button>
             </div>
+          </div>
+
+          <div className="md:hidden mt-1.5 flex justify-end">
+            <LiveClock compact className="w-full justify-center" />
           </div>
         </header>
 

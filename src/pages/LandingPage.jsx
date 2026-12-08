@@ -17,6 +17,7 @@ import {
 import { apiCall } from '../utils/api';
 import { imageSourceUrl } from '../utils/format';
 import { Button } from '../components/ui/Button';
+import { LiveClock } from '../components/ui/LiveClock';
 
 export function LandingPage({ onNavigateAuth }) {
   const [info, setInfo] = useState({
@@ -86,6 +87,7 @@ export function LandingPage({ onNavigateAuth }) {
           </nav>
 
           <div className="flex items-center gap-2.5">
+            <LiveClock compact className="hidden xl:inline-flex" />
             <Button variant="outline" size="sm" onClick={() => onNavigateAuth('login')}>
               Masuk
             </Button>

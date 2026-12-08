@@ -14,6 +14,7 @@ import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
 import { Badge } from '../components/ui/Badge';
 import { FileDropzone } from '../components/ui/FileDropzone';
+import { PasswordInput } from '../components/ui/PasswordInput';
 import { useToast } from '../components/ui/ToastProvider';
 import {
   getApiEndpoint,
@@ -343,23 +344,27 @@ export function SettingsPage() {
             <form onSubmit={savePassword} className="space-y-3">
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">Password Lama</label>
-                <input
-                  type="password"
+                <PasswordInput
                   required
+                  showLeftLock={false}
+                  autoComplete="current-password"
                   value={passForm.old_password}
                   onChange={(e) => setPassForm({ ...passForm, old_password: e.target.value })}
-                  className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-xl"
+                  placeholder="Masukkan password saat ini"
+                  inputClassName="bg-white py-2"
                 />
               </div>
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">Password Baru</label>
-                <input
-                  type="password"
+                <PasswordInput
                   minLength={8}
                   required
+                  showLeftLock={false}
+                  autoComplete="new-password"
                   value={passForm.new_password}
                   onChange={(e) => setPassForm({ ...passForm, new_password: e.target.value })}
-                  className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-xl"
+                  placeholder="Minimal 8 karakter"
+                  inputClassName="bg-white py-2"
                 />
               </div>
               <Button type="submit" variant="primary" className="w-full" loading={busy}>

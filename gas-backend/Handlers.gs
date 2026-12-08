@@ -432,6 +432,14 @@ function dispatchAction_(action, body) {
         break;
       }
     }
+    if (!user && username.indexOf('@') > 0) {
+      for (var j = 0; j < users.length; j++) {
+        if (String(users[j].email || '').toLowerCase() === username) {
+          user = users[j];
+          break;
+        }
+      }
+    }
     if (!user || !verifyPassword_(password, user)) {
       return { ok: false, error: 'Username atau password salah.' };
     }

@@ -601,9 +601,12 @@ function handleAction(action, body) {
   }
 
   if (action === 'auth_login') {
-    const username = String(payload.username || '').trim();
+    const username = String(payload.username || '').trim().toLowerCase();
     const password = String(payload.password || '');
-    const user = db.users.find((u) => String(u.username).toLowerCase() === username.toLowerCase());
+    let user = db.users.find((u) => String(u.username || '').toLowerCase() === username);
+    if (!user && username.includes('@')) {
+      user = db.users.find((u) => String(u.email || '').toLowerCase() === username);
+    }
     if (!user || !verifyPassword(password, user)) {
       return { ok: false, error: 'Username atau password salah.' };
     }

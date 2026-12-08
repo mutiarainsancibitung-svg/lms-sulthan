@@ -57,13 +57,21 @@ LMS modern berbasis **React.js (JSX)** + **Tailwind CSS v3** + **Framer Motion**
 
 ---
 
-## Push ke GitHub & Deploy ke Cloudflare Workers
+## Push ke GitHub & Deploy ke Cloudflare (Pages atau Workers)
 
+### Opsi A: Cloudflare Pages (`*.pages.dev`, terhubung ke GitHub)
+1. Hubungkan repositori GitHub di **Cloudflare Dashboard -> Workers & Pages -> Create -> Pages**.
+   - **Build command**: `npm run build`
+   - **Build output directory**: `dist`
+2. Folder `functions/api.js` dan `functions/api/[[path]].js` otomatis menangani rute `/api` di Cloudflare Pages.
+3. Buka **Settings -> Variables and Secrets**, tambahkan **`GAS_WEBAPP_URL`** berisi Web App URL (`/exec`) hasil deploy Google Apps Script, lalu lakukan **Retry deployment** (atau push commit baru).
+
+### Opsi B: Cloudflare Workers (`wrangler deploy`)
 1. Build aplikasi produksi:
    ```bash
    npm run build
    ```
-2. Set secret `GAS_WEBAPP_URL` di Cloudflare Worker agar `/api/*` di-proxy melalui `worker/index.js` (atau isi `VITE_GAS_WEBAPP_URL` di `.env` saat build):
+2. Set secret `GAS_WEBAPP_URL` di Cloudflare Worker agar `/api/*` di-proxy melalui `worker/index.js`:
    ```bash
    npx wrangler secret put GAS_WEBAPP_URL
    ```

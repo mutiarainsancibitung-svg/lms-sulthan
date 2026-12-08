@@ -11,9 +11,10 @@ import {
   KeyRound,
   UserPlus,
   Mail,
+  CloudCog,
 } from 'lucide-react';
 import { useLms } from '../context/LmsContext';
-import { apiCall } from '../utils/api';
+import { apiCall, getGasUrlOverride, setGasUrlOverride, testGasEndpoint } from '../utils/api';
 import { imageSourceUrl } from '../utils/format';
 import { Button } from '../components/ui/Button';
 import { Modal } from '../components/ui/Modal';
@@ -26,9 +27,13 @@ export function LoginPage({ onNavigateAuth }) {
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [backendError, setBackendError] = useState(false);
   const [previewInfo, setPreviewInfo] = useState(null);
   const [googleModal, setGoogleModal] = useState(false);
   const [googleEmail, setGoogleEmail] = useState('');
+  const [gasModal, setGasModal] = useState(false);
+  const [gasInput, setGasInput] = useState(() => getGasUrlOverride());
+  const [testingGas, setTestingGas] = useState(false);
 
   useEffect(() => {
     apiCall('auth_preview_accounts', {}, { token: '' })
@@ -41,13 +46,21 @@ export function LoginPage({ onNavigateAuth }) {
   const activeSettings = previewInfo?.settings || settings;
   const logoSrc = imageSourceUrl(activeSettings?.logo_url);
 
+  const isBackendIssue = (err) =>
+    err?.code === 'BACKEND_NOT_CONFIGURED' ||
+    String(err?.message || '').includes('GAS_WEBAPP_URL') ||
+    String(err?.message || '').includes('Endpoint backend') ||
+    String(err?.message || '').includes('Respon server');
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
+    setBackendError(false);
     setSubmitting(true);
     try {
       await login(username, password);
     } catch (err) {
+      setBackendError(isBackendIssue(err));
       setError(err.message || 'Username atau password salah.');
     } finally {
       setSubmitting(false);
@@ -57,6 +70,7 @@ export function LoginPage({ onNavigateAuth }) {
   const handleGoogleLogin = async (e) => {
     e.preventDefault();
     setError('');
+    setBackendError(false);
     setSubmitting(true);
     try {
       await googleSignIn({ google_email: googleEmail.trim() });
@@ -68,10 +82,28 @@ export function LoginPage({ onNavigateAuth }) {
         toast.info('Akun Google belum terdaftar. Lanjutkan pendaftaran singkat.');
         onNavigateAuth('register', { prefillEmail: googleEmail.trim() });
       } else {
+        setBackendError(isBackendIssue(err));
         setError(err.message);
       }
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleSaveGasUrl = async (e) => {
+    e.preventDefault();
+    setTestingGas(true);
+    try {
+      await testGasEndpoint(gasInput);
+      setGasUrlOverride(gasInput);
+      setError('');
+      setBackendError(false);
+      setGasModal(false);
+      toast.success('Koneksi Google Apps Script berhasil! Silakan login.');
+    } catch (err) {
+      toast.error(err.message);
+    } finally {
+      setTestingGas(false);
     }
   };
 
@@ -132,9 +164,21 @@ export function LoginPage({ onNavigateAuth }) {
           </div>
 
           {error && (
-            <div className="mb-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0" />
-              <span>{error}</span>
+            <div className="mb-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium space-y-2">
+              <div className="flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{error}</span>
+              </div>
+              {backendError && (
+                <button
+                  type="button"
+                  onClick={() => setGasModal(true)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white border border-rose-200 text-rose-700 hover:bg-rose-100/60 font-bold text-[11px] transition-colors"
+                >
+                  <CloudCog className="w-3.5 h-3.5" />
+                  Hubungkan URL Google Apps Script (/exec)
+                </button>
+              )}
             </div>
           )}
 
@@ -292,6 +336,43 @@ export function LoginPage({ onNavigateAuth }) {
               Isi contoh mahasiswa: {previewInfo.sampleStudents[0].username}
             </button>
           )}
+        </form>
+      </Modal>
+      {/* Google Apps Script Backend Quick Connect Modal */}
+      <Modal
+        open={gasModal}
+        onClose={() => setGasModal(false)}
+        title="Hubungkan Backend Google Apps Script"
+        subtitle="Tempel URL Web App (/exec) hasil deploy Google Apps Script Anda"
+        size="sm"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setGasModal(false)}>
+              Batal
+            </Button>
+            <Button type="submit" form="gasQuickForm" loading={testingGas}>
+              Uji &amp; Simpan
+            </Button>
+          </>
+        }
+      >
+        <form id="gasQuickForm" onSubmit={handleSaveGasUrl} className="space-y-3">
+          <div>
+            <label className="block text-xs font-bold text-slate-700 mb-1">URL Web App Google Apps Script</label>
+            <input
+              type="url"
+              required
+              value={gasInput}
+              onChange={(e) => setGasInput(e.target.value)}
+              placeholder="https://script.google.com/macros/s/.../exec"
+              className="w-full px-3 py-2 text-xs sm:text-sm border border-slate-200 rounded-xl"
+            />
+          </div>
+          <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] text-emerald-900 leading-relaxed">
+            Untuk menghubungkan permanen bagi semua mahasiswa di Cloudflare Pages, tambahkan variabel{' '}
+            <code className="font-bold">GAS_WEBAPP_URL</code> di <b>Cloudflare Pages -&gt; Settings -&gt; Variables and Secrets</b> lalu{' '}
+            <b>Retry deployment</b>.
+          </div>
         </form>
       </Modal>
     </div>

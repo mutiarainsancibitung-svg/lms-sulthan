@@ -54,14 +54,40 @@ export async function apiCall(action, payload = {}, opts = {}) {
   try {
     json = JSON.parse(text);
   } catch {
-    throw new Error('Respon server tidak valid. Pastikan endpoint backend berjalan normal.');
+    const looksHtml = /^\s*</.test(text);
+    const msg = looksHtml
+      ? 'Endpoint backend (/api) belum aktif atau variabel GAS_WEBAPP_URL belum diatur di Cloudflare.'
+      : 'Respon server tidak valid. Pastikan endpoint backend Google Apps Script berjalan normal.';
+    const err = new Error(msg);
+    err.code = 'BACKEND_NOT_CONFIGURED';
+    err.status = res.status;
+    throw err;
   }
 
   if (!json.ok) {
     const err = new Error(json.error || 'Terjadi kesalahan pada server.');
     err.status = json.status || res.status;
+    if (String(json.error || '').includes('GAS_WEBAPP_URL')) {
+      err.code = 'BACKEND_NOT_CONFIGURED';
+    }
     throw err;
   }
+  return json.data;
+}
+
+export async function testGasEndpoint(url) {
+  const clean = String(url || '').trim();
+  if (!clean) throw new Error('Masukkan URL Web App Google Apps Script.');
+  const target = `${clean}${clean.includes('?') ? '&' : '?'}action=health`;
+  const res = await fetch(target, { method: 'GET', redirect: 'follow' });
+  const text = await res.text();
+  let json;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    throw new Error('URL tidak mengembalikan JSON valid. Pastikan deploy Apps Script Web App diset "Anyone".');
+  }
+  if (!json.ok) throw new Error(json.error || 'Endpoint gagal merespon.');
   return json.data;
 }
 

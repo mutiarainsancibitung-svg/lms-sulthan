@@ -158,7 +158,31 @@ function setSetting(db, key, value) {
   else db.settings.push({ key, value: String(value) });
 }
 
-function saveLocalDriveFile(fileObj, folderHint = 'uploads') {
+function sanitizeSegment(text, maxLen = 90) {
+  const clean = String(text || '')
+    .replace(/[\\/:*?"<>|#%]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!clean) return 'Umum';
+  return clean.length > maxLen ? clean.slice(0, maxLen).trim() : clean;
+}
+
+function formatClassFolderName(cls, fallbackCode = 'Kelas Umum') {
+  if (cls && (cls.code || cls.name)) {
+    const code = String(cls.code || '').trim();
+    const name = String(cls.name || '').trim();
+    if (code && name) {
+      if (name.toUpperCase().startsWith(code.toUpperCase())) {
+        return sanitizeSegment(name, 90);
+      }
+      return sanitizeSegment(`${code} - ${name}`, 90);
+    }
+    return sanitizeSegment(name || code, 90);
+  }
+  return sanitizeSegment(fallbackCode, 90);
+}
+
+function saveLocalDriveFile(fileObj, pathOrHint = ['uploads'], extraPaths = []) {
   if (!fileObj || !fileObj.base64 || !fileObj.name) {
     throw new Error('Data file upload tidak lengkap.');
   }
@@ -167,19 +191,40 @@ function saveLocalDriveFile(fileObj, folderHint = 'uploads') {
   if (buffer.length > 20 * 1024 * 1024) {
     throw new Error('Ukuran file maksimal 20 MB.');
   }
+  const rawSegments = Array.isArray(pathOrHint)
+    ? pathOrHint
+    : String(pathOrHint || 'uploads').split('/');
+  const cleanSegments = rawSegments.map((s) => sanitizeSegment(s, 90)).filter(Boolean);
+  if (cleanSegments.length === 0) cleanSegments.push('Umum');
+
+  const targetDir = path.join(DRIVE_DIR, ...cleanSegments);
+  fs.mkdirSync(targetDir, { recursive: true });
+
   const fileId = `local_${Date.now()}_${crypto.randomBytes(5).toString('hex')}`;
   const safeName = fileObj.name.replace(/[^a-zA-Z0-9._-]/g, '_');
   const storedName = `${fileId}_${safeName}`;
-  fs.writeFileSync(path.join(DRIVE_DIR, storedName), buffer);
+  const relPath = [...cleanSegments, storedName].join('/');
+  fs.writeFileSync(path.join(targetDir, storedName), buffer);
+
+  if (Array.isArray(extraPaths) && extraPaths.length > 0) {
+    for (const altSegs of extraPaths) {
+      if (!Array.isArray(altSegs) || altSegs.length === 0) continue;
+      const altClean = altSegs.map((s) => sanitizeSegment(s, 90)).filter(Boolean);
+      const altDir = path.join(DRIVE_DIR, ...altClean);
+      fs.mkdirSync(altDir, { recursive: true });
+      fs.writeFileSync(path.join(altDir, storedName), buffer);
+    }
+  }
 
   const meta = readDriveMeta();
   meta[fileId] = {
     id: fileId,
     storedName,
+    relPath,
     name: fileObj.name,
     mimeType: fileObj.mimeType || 'application/octet-stream',
     size: buffer.length,
-    folder: folderHint,
+    folder: cleanSegments.join(' / '),
     uploadedAt: nowSql(),
   };
   writeDriveMeta(meta);
@@ -189,6 +234,7 @@ function saveLocalDriveFile(fileObj, folderHint = 'uploads') {
     file_name: fileObj.name,
     file_mime: fileObj.mimeType || 'application/octet-stream',
     file_size: buffer.length,
+    folder_path: cleanSegments.join(' / '),
     url: `/api/drive/${fileId}`,
   };
 }
@@ -688,7 +734,7 @@ function handleAction(action, body) {
     const instName = String(payload.institution_name || '').trim();
     let logoUrl = String(payload.logo_url || '').trim();
     if (payload.logoFile) {
-      const saved = saveLocalDriveFile(payload.logoFile, 'branding');
+      const saved = saveLocalDriveFile(payload.logoFile, ['Pengaturan LMS', 'Logo Aplikasi']);
       logoUrl = saved.url;
     }
     if (!appName || !instName) throw new Error('Nama aplikasi dan instansi wajib diisi.');
@@ -703,7 +749,7 @@ function handleAction(action, body) {
     requireTeacher();
     setSetting(db, 'app_name', 'LMS SULTHAN');
     setSetting(db, 'institution_name', 'PGMI - UIN Syarif Hidayatullah Jakarta');
-    setSetting(db, 'logo_url', 'https://cdn-icons-png.flaticon.com/512/3135/3135755.png');
+    setSetting(db, 'logo_url', 'https://drive.google.com/file/d/1Iw4pWQppS-EAzGsstrWSGmOykBzi-bzr/view?usp=sharing');
     writeDb(db);
     return { ok: true, data: { settings: settingsMap(db) } };
   }
@@ -718,8 +764,9 @@ function handleAction(action, body) {
     let logo_url = String(payload.logo_url || '').trim();
     let background_url = String(payload.background_url || '').trim();
     if (!name || !code) throw new Error('Nama dan kode kelas wajib diisi.');
-    if (payload.logoFile) logo_url = saveLocalDriveFile(payload.logoFile, `classes/${code}`).url;
-    if (payload.backgroundFile) background_url = saveLocalDriveFile(payload.backgroundFile, `classes/${code}`).url;
+    const classFolder = formatClassFolderName({ code, name }, code);
+    if (payload.logoFile) logo_url = saveLocalDriveFile(payload.logoFile, [classFolder, 'Branding Kelas', 'Logo']).url;
+    if (payload.backgroundFile) background_url = saveLocalDriveFile(payload.backgroundFile, [classFolder, 'Branding Kelas', 'Banner']).url;
 
     const dupCode = db.classes.find((c) => c.code.toUpperCase() === code && Number(c.id) !== id);
     if (dupCode) throw new Error('Kode kelas sudah digunakan.');
@@ -1036,18 +1083,21 @@ function handleAction(action, body) {
     let file_mime = String(payload.file_mime || '');
     let file_size = Number(payload.file_size || 0);
 
+    if (!title || classIds.length === 0 || (!payload.file && !url)) {
+      throw new Error('Judul, sumber link atau file, dan minimal satu kelas wajib diisi.');
+    }
+
     if (payload.file) {
-      const uploaded = saveLocalDriveFile(payload.file, 'materials');
+      const classLookup = new Map(db.classes.map((c) => [Number(c.id), c]));
+      const matSeg = sanitizeSegment(title, 80);
+      const matPaths = classIds.map((cid) => [formatClassFolderName(classLookup.get(cid), `Kelas ${cid}`), 'Materi', matSeg]);
+      const uploaded = saveLocalDriveFile(payload.file, matPaths[0], matPaths.slice(1));
       material_type = 'file';
       url = uploaded.url;
       drive_file_id = uploaded.drive_file_id;
       file_name = uploaded.file_name;
       file_mime = uploaded.file_mime;
       file_size = uploaded.file_size;
-    }
-
-    if (!title || !url || classIds.length === 0) {
-      throw new Error('Judul, sumber link atau file, dan minimal satu kelas wajib diisi.');
     }
 
     if (id) {
@@ -1182,7 +1232,22 @@ function handleAction(action, body) {
     let file_size = Number(existingSub?.file_size || 0);
 
     if (payload.file) {
-      const uploaded = saveLocalDriveFile(payload.file, `submissions/${aid}/${currentUser.username}`);
+      const classLookup = new Map(db.classes.map((c) => [Number(c.id), c]));
+      const assignClassIds = db.assignment_classes
+        .filter((ac) => Number(ac.assignment_id) === aid)
+        .map((ac) => Number(ac.class_id));
+      const matchedCids = assignClassIds.filter((cid) => myClasses.has(cid));
+      const targetSubCids = matchedCids.length > 0 ? matchedCids : assignClassIds;
+      const stuSeg = sanitizeSegment(
+        `${currentUser.student_no ? `${currentUser.student_no} - ` : ''}${currentUser.name || currentUser.username}`,
+        70
+      );
+      const assignSeg = sanitizeSegment(assignment.title, 80);
+      const subPaths =
+        targetSubCids.length > 0
+          ? targetSubCids.map((cid) => [formatClassFolderName(classLookup.get(cid), `Kelas ${cid}`), 'Tugas', assignSeg, stuSeg])
+          : [['Tugas Umum', assignSeg, stuSeg]];
+      const uploaded = saveLocalDriveFile(payload.file, subPaths[0], subPaths.slice(1));
       submission_type = 'file';
       submission_url = uploaded.url;
       drive_file_id = uploaded.drive_file_id;
@@ -1885,7 +1950,9 @@ export function localPreviewMiddleware() {
         res.end('File tidak ditemukan');
         return;
       }
-      const fullPath = path.join(DRIVE_DIR, info.storedName);
+      const fullPath = info.relPath
+        ? path.join(DRIVE_DIR, ...info.relPath.split('/'))
+        : path.join(DRIVE_DIR, info.storedName);
       if (!fs.existsSync(fullPath)) {
         res.statusCode = 404;
         res.end('File fisik tidak ditemukan');

@@ -1,5 +1,12 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { apiCall, getStoredToken, setStoredToken } from '../utils/api';
+import { imageSourceUrl } from '../utils/format';
+
+const DEFAULT_SETTINGS = {
+  app_name: 'LMS SULTHAN',
+  institution_name: 'PGMI - UIN Syarif Hidayatullah Jakarta',
+  logo_url: '/lms-logo.png',
+};
 
 const LmsContext = createContext(null);
 
@@ -8,6 +15,7 @@ export function LmsProvider({ children }) {
   const [syncing, setSyncing] = useState(false);
   const [token, setToken] = useState(getStoredToken());
   const [data, setData] = useState(null);
+  const [publicSettings, setPublicSettings] = useState(DEFAULT_SETTINGS);
   const [activeClassId, setActiveClassId] = useState(0);
 
   const applyBootstrap = useCallback((resData) => {
@@ -20,6 +28,11 @@ export function LmsProvider({ children }) {
     if (!tk) {
       setData(null);
       setLoading(false);
+      apiCall('landing_stats', {}, { token: '' })
+        .then((res) => {
+          if (res?.settings) setPublicSettings(res.settings);
+        })
+        .catch(() => {});
       return;
     }
     setSyncing(true);
@@ -85,6 +98,22 @@ export function LmsProvider({ children }) {
   };
 
   const unreadCount = (data?.notifications || []).filter((n) => Number(n.is_read) === 0).length;
+  const effectiveSettings = data?.settings || publicSettings || DEFAULT_SETTINGS;
+
+  useEffect(() => {
+    const faviconUrl = imageSourceUrl(effectiveSettings?.logo_url) || '/lms-logo.png';
+    const iconEl = document.getElementById('lms-favicon') || document.querySelector("link[rel~='icon']");
+    if (iconEl && iconEl.getAttribute('href') !== faviconUrl) {
+      iconEl.setAttribute('href', faviconUrl);
+    }
+    const appleEl = document.getElementById('lms-apple-icon');
+    if (appleEl && appleEl.getAttribute('href') !== faviconUrl) {
+      appleEl.setAttribute('href', faviconUrl);
+    }
+    if (effectiveSettings?.app_name) {
+      document.title = `${effectiveSettings.app_name} — Learning Management System`;
+    }
+  }, [effectiveSettings?.logo_url, effectiveSettings?.app_name]);
 
   return (
     <LmsContext.Provider
@@ -94,11 +123,7 @@ export function LmsProvider({ children }) {
         token,
         data,
         user: data?.user || null,
-        settings: data?.settings || {
-          app_name: 'LMS SULTHAN',
-          institution_name: 'PGMI - UIN Syarif Hidayatullah Jakarta',
-          logo_url: '',
-        },
+        settings: effectiveSettings,
         unreadCount,
         activeClassId,
         setActiveClassId,

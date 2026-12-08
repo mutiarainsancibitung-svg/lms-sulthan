@@ -23,7 +23,7 @@ export function LandingPage({ onNavigateAuth }) {
     settings: {
       app_name: 'LMS SULTHAN',
       institution_name: 'PGMI - UIN Syarif Hidayatullah Jakarta',
-      logo_url: '',
+      logo_url: '/lms-logo.png',
     },
     stats: { classes: 7, students: 234, materials: 8, assignments: 19 },
   });

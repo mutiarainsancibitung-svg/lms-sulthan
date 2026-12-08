@@ -526,7 +526,7 @@ function dispatchAction_(action, body) {
     var instName = String(payload.institution_name || '').trim();
     var logoUrl = String(payload.logo_url || '').trim();
     if (payload.logoFile) {
-      logoUrl = uploadFileToDrive_(payload.logoFile, 'branding', 'logo').url;
+      logoUrl = uploadFileToDrive_(payload.logoFile, ['Pengaturan LMS', 'Logo Aplikasi']).url;
     }
     if (!appName || !instName) throw new Error('Nama aplikasi dan instansi wajib.');
     setSettingRow_('app_name', appName);
@@ -539,7 +539,7 @@ function dispatchAction_(action, body) {
     requireTeacher();
     setSettingRow_('app_name', 'LMS SULTHAN');
     setSettingRow_('institution_name', 'PGMI - UIN Syarif Hidayatullah Jakarta');
-    setSettingRow_('logo_url', 'https://cdn-icons-png.flaticon.com/512/3135/3135755.png');
+    setSettingRow_('logo_url', 'https://drive.google.com/file/d/1Iw4pWQppS-EAzGsstrWSGmOykBzi-bzr/view?usp=sharing');
     return { ok: true, data: { settings: getSettingsMap_() } };
   }
 
@@ -554,8 +554,9 @@ function dispatchAction_(action, body) {
     var clogo = String(payload.logo_url || '').trim();
     var cbg = String(payload.background_url || '').trim();
     if (!cname || !ccode) throw new Error('Nama dan kode kelas wajib diisi.');
-    if (payload.logoFile) clogo = uploadFileToDrive_(payload.logoFile, 'classes', ccode).url;
-    if (payload.backgroundFile) cbg = uploadFileToDrive_(payload.backgroundFile, 'classes', ccode).url;
+    var clsFolderName = formatClassFolderName_({ code: ccode, name: cname }, ccode);
+    if (payload.logoFile) clogo = uploadFileToDrive_(payload.logoFile, [clsFolderName, 'Branding Kelas', 'Logo']).url;
+    if (payload.backgroundFile) cbg = uploadFileToDrive_(payload.backgroundFile, [clsFolderName, 'Branding Kelas', 'Banner']).url;
 
     for (var ci = 0; ci < classes.length; ci++) {
       if (String(classes[ci].code).toUpperCase() === ccode && Number(classes[ci].id) !== cid) {
@@ -809,8 +810,18 @@ function dispatchAction_(action, body) {
     var mFileMime = String(payload.file_mime || '');
     var mFileSize = Number(payload.file_size || 0);
 
+    if (!mTitle || !mCids.length || (!payload.file && !mUrl)) {
+      throw new Error('Judul, sumber materi, dan minimal satu kelas wajib.');
+    }
     if (payload.file) {
-      var upMat = uploadFileToDrive_(payload.file, 'materials', 'library');
+      var matClsRows = readTable_('classes');
+      var matClsMap = {};
+      matClsRows.forEach(function(c) { matClsMap[Number(c.id)] = c; });
+      var matTitleSeg = sanitizeDriveSegment_(mTitle, 80);
+      var matPaths = mCids.map(function(cidItem) {
+        return [formatClassFolderName_(matClsMap[cidItem], 'Kelas ' + cidItem), 'Materi', matTitleSeg];
+      });
+      var upMat = uploadFileToDrive_(payload.file, matPaths[0], matPaths.slice(1));
       mType = 'file';
       mUrl = upMat.url;
       mDriveId = upMat.drive_file_id;
@@ -818,7 +829,6 @@ function dispatchAction_(action, body) {
       mFileMime = upMat.file_mime;
       mFileSize = upMat.file_size;
     }
-    if (!mTitle || !mUrl || !mCids.length) throw new Error('Judul, sumber materi, dan minimal satu kelas wajib.');
 
     if (mid) {
       var exMat = mats.find(function(m) { return Number(m.id) === mid && Number(m.teacher_id) === Number(currentUser.id); });
@@ -923,8 +933,25 @@ function dispatchAction_(action, body) {
     var subFileSize = exSub ? Number(exSub.file_size || 0) : 0;
 
     if (payload.file) {
-      var folderTag = 'Tugas_' + subAid + '_' + targetAssign.title.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 30);
-      var upSub = uploadFileToDrive_(payload.file, 'submissions', folderTag);
+      var allClsSub = readTable_('classes');
+      var clsSubMap = {};
+      allClsSub.forEach(function(c) { clsSubMap[Number(c.id)] = c; });
+      var assignCids = readTable_('assignment_classes')
+        .filter(function(ac) { return Number(ac.assignment_id) === subAid; })
+        .map(function(ac) { return Number(ac.class_id); });
+      var myMemberCids = readTable_('class_members')
+        .filter(function(cm) { return Number(cm.student_id) === Number(currentUser.id); })
+        .map(function(cm) { return Number(cm.class_id); });
+      var targetSubCids = assignCids.filter(function(cidItem) { return myMemberCids.indexOf(cidItem) >= 0; });
+      if (!targetSubCids.length) targetSubCids = assignCids;
+      var stuFolderSeg = sanitizeDriveSegment_((currentUser.student_no ? currentUser.student_no + ' - ' : '') + (currentUser.name || currentUser.username), 70);
+      var assignTitleSeg = sanitizeDriveSegment_(targetAssign.title, 80);
+      var subPaths = targetSubCids.length
+        ? targetSubCids.map(function(cidItem) {
+            return [formatClassFolderName_(clsSubMap[cidItem], 'Kelas ' + cidItem), 'Tugas', assignTitleSeg, stuFolderSeg];
+          })
+        : [['Tugas Umum', assignTitleSeg, stuFolderSeg]];
+      var upSub = uploadFileToDrive_(payload.file, subPaths[0], subPaths.slice(1));
       subType = 'file';
       subUrl = upSub.url;
       subDriveId = upSub.drive_file_id;

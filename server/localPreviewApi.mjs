@@ -27,6 +27,7 @@ function ensureStorage() {
 function ensureDbDefaults(tables) {
   tables.discussions = tables.discussions || [];
   tables.password_resets = tables.password_resets || [];
+  tables.class_teachers = tables.class_teachers || [];
   return tables;
 }
 
@@ -142,14 +143,38 @@ function canManageOwned(user, ownerId) {
   return isSuperAdminUser(user) || Number(ownerId) === Number(user?.id);
 }
 
-function canManageStudent(user, stu, allClasses, allMembers) {
+function getManagedClassIds(user, allClasses, allClassTeachers) {
+  const set = new Set();
+  if (!user) return set;
+  const uid = Number(user.id);
+  const superAdmin = isSuperAdminUser(user);
+  for (const c of allClasses || []) {
+    if (superAdmin || Number(c.teacher_id) === uid) set.add(Number(c.id));
+  }
+  if (!superAdmin) {
+    for (const ct of allClassTeachers || []) {
+      if (Number(ct.teacher_id) === uid) set.add(Number(ct.class_id));
+    }
+  }
+  return set;
+}
+
+function canManageClass(user, cls, allClassTeachers) {
+  if (!user || !cls) return false;
+  if (isSuperAdminUser(user)) return true;
+  const uid = Number(user.id);
+  if (Number(cls.teacher_id) === uid) return true;
+  return (allClassTeachers || []).some(
+    (ct) => Number(ct.class_id) === Number(cls.id) && Number(ct.teacher_id) === uid
+  );
+}
+
+function canManageStudent(user, stu, allClasses, allMembers, allClassTeachers) {
   if (!user || !stu) return false;
   if (isSuperAdminUser(user)) return true;
   const uid = Number(user.id);
   if (Number(stu.created_by) === uid) return true;
-  const myClassIds = new Set(
-    (allClasses || []).filter((c) => Number(c.teacher_id) === uid).map((c) => Number(c.id))
-  );
+  const myClassIds = getManagedClassIds(user, allClasses, allClassTeachers);
   return (allMembers || []).some(
     (cm) => Number(cm.student_id) === Number(stu.id) && myClassIds.has(Number(cm.class_id))
   );
@@ -363,8 +388,11 @@ function buildBootstrap(db, user) {
 
   if (isStaffUser(user)) {
     const superAdmin = isSuperAdminUser(user);
-    const classes = superAdmin ? db.classes : db.classes.filter((c) => Number(c.teacher_id) === uid);
-    const classIds = new Set(classes.map((c) => Number(c.id)));
+    const classIds = getManagedClassIds(user, db.classes, db.class_teachers);
+    const classes = superAdmin ? db.classes : db.classes.filter((c) => classIds.has(Number(c.id)));
+    const class_teachers = superAdmin
+      ? db.class_teachers || []
+      : (db.class_teachers || []).filter((ct) => classIds.has(Number(ct.class_id)) || Number(ct.teacher_id) === uid);
     const myMemberStudentIds = new Set(
       db.class_members.filter((cm) => classIds.has(Number(cm.class_id))).map((cm) => Number(cm.student_id))
     );
@@ -396,21 +424,34 @@ function buildBootstrap(db, user) {
       (cm) => classIds.has(Number(cm.class_id)) && !pendingIds.has(Number(cm.student_id))
     );
 
+    const linkedAnnIds = new Set(
+      db.announcement_classes.filter((ac) => classIds.has(Number(ac.class_id))).map((ac) => Number(ac.announcement_id))
+    );
     const announcements = superAdmin
       ? db.announcements
-      : db.announcements.filter((a) => Number(a.teacher_id) === uid);
+      : db.announcements.filter((a) => Number(a.teacher_id) === uid || linkedAnnIds.has(Number(a.id)));
     const annIds = new Set(announcements.map((a) => Number(a.id)));
     const announcement_classes = superAdmin
       ? db.announcement_classes
       : db.announcement_classes.filter((ac) => annIds.has(Number(ac.announcement_id)));
 
-    const materials = superAdmin ? db.materials : db.materials.filter((m) => Number(m.teacher_id) === uid);
+    const linkedMatIds = new Set(
+      db.material_classes.filter((mc) => classIds.has(Number(mc.class_id))).map((mc) => Number(mc.material_id))
+    );
+    const materials = superAdmin
+      ? db.materials
+      : db.materials.filter((m) => Number(m.teacher_id) === uid || linkedMatIds.has(Number(m.id)));
     const matIds = new Set(materials.map((m) => Number(m.id)));
     const material_classes = superAdmin
       ? db.material_classes
       : db.material_classes.filter((mc) => matIds.has(Number(mc.material_id)));
 
-    const assignments = superAdmin ? db.assignments : db.assignments.filter((a) => Number(a.teacher_id) === uid);
+    const linkedAssignIds = new Set(
+      db.assignment_classes.filter((ac) => classIds.has(Number(ac.class_id))).map((ac) => Number(ac.assignment_id))
+    );
+    const assignments = superAdmin
+      ? db.assignments
+      : db.assignments.filter((a) => Number(a.teacher_id) === uid || linkedAssignIds.has(Number(a.id)));
     const assignIds = new Set(assignments.map((a) => Number(a.id)));
     const assignment_classes = superAdmin
       ? db.assignment_classes
@@ -425,10 +466,12 @@ function buildBootstrap(db, user) {
     const meeting_templates = superAdmin
       ? db.meeting_templates
       : db.meeting_templates.filter((t) => Number(t.teacher_id) === uid);
-    const meetings = superAdmin ? db.meetings : db.meetings.filter((m) => Number(m.teacher_id) === uid);
+    const meetings = superAdmin
+      ? db.meetings
+      : db.meetings.filter((m) => Number(m.teacher_id) === uid || classIds.has(Number(m.class_id)));
     const attendance_sessions = superAdmin
       ? db.attendance_sessions
-      : db.attendance_sessions.filter((s) => Number(s.teacher_id) === uid);
+      : db.attendance_sessions.filter((s) => Number(s.teacher_id) === uid || classIds.has(Number(s.class_id)));
     const sessionIds = new Set(attendance_sessions.map((s) => Number(s.id)));
     const attendances = superAdmin
       ? db.attendances
@@ -449,6 +492,7 @@ function buildBootstrap(db, user) {
       user: sanitizeUser(user),
       settings,
       classes,
+      class_teachers,
       class_members,
       students,
       pending_students,
@@ -804,6 +848,25 @@ function handleAction(action, body) {
     if (!isSuperAdminUser(currentUser)) throw new Error('Akses khusus Super Admin.');
   };
 
+  const myManagedClassIds = getManagedClassIds(currentUser, db.classes, db.class_teachers);
+  const canAccessAssignment = (aid, ownerId) =>
+    canManageOwned(currentUser, ownerId) ||
+    db.assignment_classes.some(
+      (ac) => Number(ac.assignment_id) === Number(aid) && myManagedClassIds.has(Number(ac.class_id))
+    );
+  const canAccessMaterial = (mid, ownerId) =>
+    canManageOwned(currentUser, ownerId) ||
+    db.material_classes.some(
+      (mc) => Number(mc.material_id) === Number(mid) && myManagedClassIds.has(Number(mc.class_id))
+    );
+  const canAccessAnnouncement = (aid, ownerId) =>
+    canManageOwned(currentUser, ownerId) ||
+    db.announcement_classes.some(
+      (ac) => Number(ac.announcement_id) === Number(aid) && myManagedClassIds.has(Number(ac.class_id))
+    );
+  const canAccessClassItem = (cid, ownerId) =>
+    canManageOwned(currentUser, ownerId) || myManagedClassIds.has(Number(cid));
+
   if (action === 'bootstrap_data' || action === 'auth_me') {
     return { ok: true, data: buildBootstrap(db, currentUser) };
   }
@@ -897,7 +960,7 @@ function handleAction(action, body) {
     const requestedTeacherId =
       isSuperAdminUser(currentUser) && payload.teacher_id ? Number(payload.teacher_id) : Number(currentUser.id);
     if (id) {
-      const cls = db.classes.find((c) => Number(c.id) === id && canManageOwned(currentUser, c.teacher_id));
+      const cls = db.classes.find((c) => Number(c.id) === id && canManageClass(currentUser, c, db.class_teachers));
       if (!cls) throw new Error('Kelas tidak ditemukan atau Anda tidak memiliki akses.');
       Object.assign(cls, { name, code, description, theme_color, logo_url, background_url });
       if (isSuperAdminUser(currentUser) && payload.teacher_id) cls.teacher_id = requestedTeacherId;
@@ -921,7 +984,7 @@ function handleAction(action, body) {
   if (action === 'class_delete') {
     requireTeacher();
     const cid = Number(payload.id);
-    const cls = db.classes.find((c) => Number(c.id) === cid && canManageOwned(currentUser, c.teacher_id));
+    const cls = db.classes.find((c) => Number(c.id) === cid && canManageClass(currentUser, c, db.class_teachers));
     if (!cls) throw new Error('Kelas tidak ditemukan atau Anda tidak memiliki akses.');
     notifyClassStudents(
       db,
@@ -932,6 +995,7 @@ function handleAction(action, body) {
       '/classes'
     );
     db.classes = db.classes.filter((c) => Number(c.id) !== cid);
+    db.class_teachers = (db.class_teachers || []).filter((ct) => Number(ct.class_id) !== cid);
     db.class_members = db.class_members.filter((cm) => Number(cm.class_id) !== cid);
     db.announcement_classes = db.announcement_classes.filter((ac) => Number(ac.class_id) !== cid);
     db.material_classes = db.material_classes.filter((mc) => Number(mc.class_id) !== cid);
@@ -960,7 +1024,7 @@ function handleAction(action, body) {
     requireTeacher();
     const cid = Number(payload.class_id);
     const sid = Number(payload.student_id);
-    const cls = db.classes.find((c) => Number(c.id) === cid && canManageOwned(currentUser, c.teacher_id));
+    const cls = db.classes.find((c) => Number(c.id) === cid && canManageClass(currentUser, c, db.class_teachers));
     const st = db.users.find((u) => Number(u.id) === sid && u.role === 'student');
     if (!cls || !st) throw new Error('Kelas atau peserta tidak ditemukan.');
     const exists = db.class_members.some((cm) => Number(cm.class_id) === cid && Number(cm.student_id) === sid);
@@ -982,7 +1046,7 @@ function handleAction(action, body) {
     requireTeacher();
     const cid = Number(payload.class_id);
     const sid = Number(payload.student_id);
-    const cls = db.classes.find((c) => Number(c.id) === cid && canManageOwned(currentUser, c.teacher_id));
+    const cls = db.classes.find((c) => Number(c.id) === cid && canManageClass(currentUser, c, db.class_teachers));
     if (!cls) throw new Error('Kelas tidak ditemukan.');
     db.class_members = db.class_members.filter((cm) => !(Number(cm.class_id) === cid && Number(cm.student_id) === sid));
     addNotification(db, {
@@ -1005,7 +1069,7 @@ function handleAction(action, body) {
     const class_id = Number(payload.class_id || 0);
     const password = String(payload.password || '').trim() || `Mhs@${Math.floor(100000 + Math.random() * 899999)}`;
     if (!name || !username || !email || !class_id) throw new Error('Nama, username, email, dan kelas wajib diisi.');
-    const targetCls = db.classes.find((c) => Number(c.id) === class_id && canManageOwned(currentUser, c.teacher_id));
+    const targetCls = db.classes.find((c) => Number(c.id) === class_id && canManageClass(currentUser, c, db.class_teachers));
     if (!targetCls) throw new Error('Kelas tidak ditemukan atau Anda tidak memiliki akses.');
     if (db.users.some((u) => u.username.toLowerCase() === username.toLowerCase() || (u.email || '').toLowerCase() === email)) {
       throw new Error('Username atau email sudah digunakan.');
@@ -1038,7 +1102,7 @@ function handleAction(action, body) {
     let skipCount = 0;
     const classByCode = new Map(
       db.classes
-        .filter((c) => canManageOwned(currentUser, c.teacher_id))
+        .filter((c) => canManageClass(currentUser, c, db.class_teachers))
         .map((c) => [c.code.toUpperCase(), c])
     );
     for (const r of rows) {
@@ -1092,7 +1156,7 @@ function handleAction(action, body) {
     requireTeacher();
     const sid = Number(payload.student_id);
     const st = db.users.find((u) => Number(u.id) === sid && u.role === 'student');
-    if (!st || !canManageStudent(currentUser, st, db.classes, db.class_members)) {
+    if (!st || !canManageStudent(currentUser, st, db.classes, db.class_members, db.class_teachers)) {
       throw new Error('Peserta tidak ditemukan atau bukan peserta kelas Anda.');
     }
     const email = String(payload.email || st.email || '').trim().toLowerCase();
@@ -1110,7 +1174,7 @@ function handleAction(action, body) {
     requireTeacher();
     const sid = Number(payload.student_id);
     const st = db.users.find((u) => Number(u.id) === sid && u.role === 'student');
-    if (!st || !canManageStudent(currentUser, st, db.classes, db.class_members)) {
+    if (!st || !canManageStudent(currentUser, st, db.classes, db.class_members, db.class_teachers)) {
       throw new Error('Peserta tidak ditemukan atau bukan peserta kelas Anda.');
     }
     const newPass = String(payload.new_password || '').trim() || `Reset@${Math.floor(100000 + Math.random() * 899999)}`;
@@ -1130,7 +1194,7 @@ function handleAction(action, body) {
     const clsMap = new Map(db.classes.map((c) => [Number(c.id), c]));
     if (targetClsId > 0) {
       const targetClsObj = clsMap.get(targetClsId);
-      if (!targetClsObj || !canManageOwned(currentUser, targetClsObj.teacher_id)) {
+      if (!targetClsObj || !canManageClass(currentUser, targetClsObj, db.class_teachers)) {
         throw new Error('Kelas tujuan tidak ditemukan atau Anda tidak memiliki akses.');
       }
     }
@@ -1139,7 +1203,7 @@ function handleAction(action, body) {
     const matchedStudents = [];
     for (const sid of verIds) {
       const s = db.users.find((u) => Number(u.id) === sid && u.role === 'student');
-      if (!s || !canManageStudent(currentUser, s, db.classes, db.class_members)) continue;
+      if (!s || !canManageStudent(currentUser, s, db.classes, db.class_members, db.class_teachers)) continue;
       matchedStudents.push(s);
       if (targetClsId === 0) {
         const hasCls = db.class_members.some((cm) => Number(cm.student_id) === sid);
@@ -1181,7 +1245,7 @@ function handleAction(action, body) {
     if (!rejIds.length) throw new Error('Pilih minimal satu pendaftar untuk ditolak.');
     const allowedRejIds = rejIds.filter((rid) => {
       const stu = db.users.find((u) => Number(u.id) === rid && u.role === 'student');
-      return stu && canManageStudent(currentUser, stu, db.classes, db.class_members);
+      return stu && canManageStudent(currentUser, stu, db.classes, db.class_members, db.class_teachers);
     });
     if (!allowedRejIds.length) throw new Error('Pendaftar tidak ditemukan atau di luar wewenang kelas Anda.');
     const rejSet = new Set(allowedRejIds);
@@ -1196,7 +1260,7 @@ function handleAction(action, body) {
     requireTeacher();
     const sid = Number(payload.student_id);
     const st = db.users.find((u) => Number(u.id) === sid && u.role === 'student');
-    if (!st || !canManageStudent(currentUser, st, db.classes, db.class_members)) {
+    if (!st || !canManageStudent(currentUser, st, db.classes, db.class_members, db.class_teachers)) {
       throw new Error('Peserta tidak ditemukan atau bukan peserta kelas Anda.');
     }
     st.is_active = Number(st.is_active) === 1 ? 0 : 1;
@@ -1209,7 +1273,7 @@ function handleAction(action, body) {
     requireTeacher();
     const sid = Number(payload.student_id);
     const st = db.users.find((u) => Number(u.id) === sid && u.role === 'student');
-    if (!st || !canManageStudent(currentUser, st, db.classes, db.class_members)) {
+    if (!st || !canManageStudent(currentUser, st, db.classes, db.class_members, db.class_teachers)) {
       throw new Error('Peserta tidak ditemukan atau bukan peserta kelas Anda.');
     }
     db.users = db.users.filter((u) => !(Number(u.id) === sid && u.role === 'student'));
@@ -1225,7 +1289,7 @@ function handleAction(action, body) {
   if (action === 'student_export_passwords') {
     requireTeacher();
     const rows = db.users
-      .filter((u) => u.role === 'student' && canManageStudent(currentUser, u, db.classes, db.class_members))
+      .filter((u) => u.role === 'student' && canManageStudent(currentUser, u, db.classes, db.class_members, db.class_teachers))
       .map((s) => ({
         name: s.name,
         username: s.username,
@@ -1252,7 +1316,7 @@ function handleAction(action, body) {
     if (!title || !bodyText || classIds.length === 0) throw new Error('Judul, isi, dan minimal satu kelas wajib.');
 
     if (id) {
-      const ann = db.announcements.find((a) => Number(a.id) === id && canManageOwned(currentUser, a.teacher_id));
+      const ann = db.announcements.find((a) => Number(a.id) === id && canAccessAnnouncement(id, a.teacher_id));
       if (!ann) throw new Error('Pengumuman tidak ditemukan.');
       Object.assign(ann, { title, body: bodyText, link });
       db.announcement_classes = db.announcement_classes.filter((ac) => Number(ac.announcement_id) !== id);
@@ -1278,7 +1342,7 @@ function handleAction(action, body) {
   if (action === 'announcement_delete') {
     requireTeacher();
     const id = Number(payload.id);
-    const ann = db.announcements.find((a) => Number(a.id) === id && canManageOwned(currentUser, a.teacher_id));
+    const ann = db.announcements.find((a) => Number(a.id) === id && canAccessAnnouncement(id, a.teacher_id));
     if (!ann) throw new Error('Pengumuman tidak ditemukan.');
     const classIds = db.announcement_classes.filter((ac) => Number(ac.announcement_id) === id).map((ac) => ac.class_id);
     notifyClassStudents(db, classIds, 'announcement.deleted', `Pengumuman dihapus: ${ann.title}`, 'Pengajar menghapus pengumuman ini.', '/announcements');
@@ -1319,7 +1383,7 @@ function handleAction(action, body) {
     }
 
     if (id) {
-      const mat = db.materials.find((m) => Number(m.id) === id && canManageOwned(currentUser, m.teacher_id));
+      const mat = db.materials.find((m) => Number(m.id) === id && canAccessMaterial(id, m.teacher_id));
       if (!mat) throw new Error('Materi tidak ditemukan.');
       Object.assign(mat, { title, description, url, material_type, drive_file_id, file_name, file_mime, file_size });
       db.material_classes = db.material_classes.filter((mc) => Number(mc.material_id) !== id);
@@ -1350,7 +1414,7 @@ function handleAction(action, body) {
   if (action === 'material_delete') {
     requireTeacher();
     const id = Number(payload.id);
-    const mat = db.materials.find((m) => Number(m.id) === id && canManageOwned(currentUser, m.teacher_id));
+    const mat = db.materials.find((m) => Number(m.id) === id && canAccessMaterial(id, m.teacher_id));
     if (!mat) throw new Error('Materi tidak ditemukan.');
     const classIds = db.material_classes.filter((mc) => Number(mc.material_id) === id).map((mc) => mc.class_id);
     notifyClassStudents(db, classIds, 'material.deleted', `Materi dihapus: ${mat.title}`, 'Materi dihapus oleh pengajar.', '/materials');
@@ -1367,14 +1431,18 @@ function handleAction(action, body) {
     const description = String(payload.description || '').trim();
     const due_at = String(payload.due_at || '').replace('T', ' ').slice(0, 19);
     const allow_late = payload.allow_late ? 1 : 0;
+    const rawSubMode = String(payload.submission_mode || 'both').toLowerCase();
+    const submission_mode = rawSubMode === 'file' || rawSubMode === 'link' ? rawSubMode : 'both';
+    const maxMbRaw = Number(payload.max_file_mb);
+    const max_file_mb = !Number.isNaN(maxMbRaw) && maxMbRaw > 0 ? Math.min(50, Math.max(1, Math.round(maxMbRaw))) : 15;
     const classIds = (payload.class_ids || []).map(Number).filter(Boolean);
     if (!title || !due_at || classIds.length === 0) throw new Error('Judul, tenggat, dan minimal satu kelas wajib diisi.');
 
     const fullDue = due_at.length === 16 ? `${due_at}:00` : due_at;
     if (id) {
-      const a = db.assignments.find((x) => Number(x.id) === id && canManageOwned(currentUser, x.teacher_id));
+      const a = db.assignments.find((x) => Number(x.id) === id && canAccessAssignment(id, x.teacher_id));
       if (!a) throw new Error('Tugas tidak ditemukan.');
-      Object.assign(a, { title, description, due_at: fullDue, allow_late });
+      Object.assign(a, { title, description, due_at: fullDue, allow_late, submission_mode, max_file_mb });
       db.assignment_classes = db.assignment_classes.filter((ac) => Number(ac.assignment_id) !== id);
       classIds.forEach((cid) => db.assignment_classes.push({ assignment_id: id, class_id: cid }));
       notifyClassStudents(db, classIds, 'assignment.updated', `Tugas diperbarui: ${title}`, `Tenggat: ${fullDue}\n${description}`, '/assignments');
@@ -1387,6 +1455,8 @@ function handleAction(action, body) {
         description,
         due_at: fullDue,
         allow_late,
+        submission_mode,
+        max_file_mb,
         created_at: nowSql(),
       });
       classIds.forEach((cid) => db.assignment_classes.push({ assignment_id: newId, class_id: cid }));
@@ -1399,7 +1469,7 @@ function handleAction(action, body) {
   if (action === 'assignment_delete') {
     requireTeacher();
     const id = Number(payload.id);
-    const a = db.assignments.find((x) => Number(x.id) === id && canManageOwned(currentUser, x.teacher_id));
+    const a = db.assignments.find((x) => Number(x.id) === id && canAccessAssignment(id, x.teacher_id));
     if (!a) throw new Error('Tugas tidak ditemukan.');
     const classIds = db.assignment_classes.filter((ac) => Number(ac.assignment_id) === id).map((ac) => ac.class_id);
     notifyClassStudents(db, classIds, 'assignment.deleted', `Tugas dihapus: ${a.title}`, 'Pengajar menghapus tugas ini.', '/assignments');
@@ -1442,7 +1512,15 @@ function handleAction(action, body) {
       );
     }
 
+    const allowedMode = String(assignment.submission_mode || 'both').toLowerCase();
+    const maxFileMb = Number(assignment.max_file_mb) > 0 ? Number(assignment.max_file_mb) : 15;
     let submission_type = payload.submission_type === 'file' ? 'file' : 'link';
+    if (allowedMode === 'link' && (payload.file || submission_type === 'file')) {
+      throw new Error('Tugas ini hanya menerima pengumpulan via Link / URL.');
+    }
+    if (allowedMode === 'file' && !payload.file && submission_type === 'link') {
+      throw new Error('Tugas ini hanya menerima pengumpulan via Upload File.');
+    }
     let submission_url = String(payload.submission_url || '').trim();
     let drive_file_id = existingSub?.drive_file_id || '';
     let file_name = existingSub?.file_name || '';
@@ -1450,6 +1528,9 @@ function handleAction(action, body) {
     let file_size = Number(existingSub?.file_size || 0);
 
     if (payload.file) {
+      if (Number(payload.file.size || 0) > maxFileMb * 1024 * 1024) {
+        throw new Error(`Ukuran file melebihi batas maksimal (${maxFileMb} MB) yang ditetapkan dosen.`);
+      }
       const classLookup = new Map(db.classes.map((c) => [Number(c.id), c]));
       const assignClassIds = db.assignment_classes
         .filter((ac) => Number(ac.assignment_id) === aid)
@@ -1545,11 +1626,7 @@ function handleAction(action, body) {
     const sid = Number(payload.student_id);
     const grade = payload.grade === '' || payload.grade === null || payload.grade === undefined ? null : Number(payload.grade);
     const comment = String(payload.teacher_comment || '').trim();
-    const assignment = db.assignments.find((a) => Number(a.id) === aid && canManageOwned(currentUser, a.teacher_id));
-    const sub = db.submissions.find((s) => Number(s.assignment_id) === aid && Number(s.student_id) === sid);
-    const ret = db.assignment_returns.find((r) => Number(r.assignment_id) === aid && Number(r.student_id) === sid);
-    if (!assignment || !sub) throw new Error('Pengumpulan tidak ditemukan.');
-    if (ret && ret.status === 'pending') throw new Error('Tugas sedang menunggu pengumpulan ulang siswa.');
+    const assignment = db.assignments.find((a) => Number(a.id) === aid && canAccessAssignment(aid, a.teacher_id));
     sub.grade = grade;
     sub.teacher_comment = comment;
     sub.graded_at = nowSql();
@@ -1568,7 +1645,7 @@ function handleAction(action, body) {
     requireTeacher();
     const aid = Number(payload.assignment_id);
     const sid = Number(payload.student_id);
-    const assignment = db.assignments.find((a) => Number(a.id) === aid && canManageOwned(currentUser, a.teacher_id));
+    const assignment = db.assignments.find((a) => Number(a.id) === aid && canAccessAssignment(aid, a.teacher_id));
     const sub = db.submissions.find((s) => Number(s.assignment_id) === aid && Number(s.student_id) === sid);
     if (!assignment || !sub) throw new Error('Data tidak ditemukan.');
     sub.grade = null;
@@ -1595,7 +1672,7 @@ function handleAction(action, body) {
     if (!studentIds.length || !reason || !specialDue || parseTs(specialDue) <= Date.now()) {
       throw new Error('Pilih siswa, isi alasan, dan tentukan deadline khusus di masa depan.');
     }
-    const assignment = db.assignments.find((a) => Number(a.id) === aid && canManageOwned(currentUser, a.teacher_id));
+    const assignment = db.assignments.find((a) => Number(a.id) === aid && canAccessAssignment(aid, a.teacher_id));
     if (!assignment) throw new Error('Tugas tidak ditemukan.');
 
     for (const sid of studentIds) {
@@ -1643,7 +1720,7 @@ function handleAction(action, body) {
     requireTeacher();
     const aid = Number(payload.assignment_id);
     const sid = Number(payload.student_id);
-    const assignment = db.assignments.find((a) => Number(a.id) === aid && canManageOwned(currentUser, a.teacher_id));
+    const assignment = db.assignments.find((a) => Number(a.id) === aid && canAccessAssignment(aid, a.teacher_id));
     if (!assignment) throw new Error('Tugas tidak ditemukan.');
     db.assignment_returns = db.assignment_returns.filter((r) => !(Number(r.assignment_id) === aid && Number(r.student_id) === sid));
     db.submissions = db.submissions.filter((s) => !(Number(s.assignment_id) === aid && Number(s.student_id) === sid));
@@ -1735,7 +1812,7 @@ function handleAction(action, body) {
     };
 
     if (id) {
-      const m = db.meetings.find((x) => Number(x.id) === id && canManageOwned(currentUser, x.teacher_id));
+      const m = db.meetings.find((x) => Number(x.id) === id && canAccessClassItem(x.class_id, x.teacher_id));
       if (!m) throw new Error('Jadwal tidak ditemukan.');
       Object.assign(m, baseObj, { teacher_id: m.teacher_id });
       if (m.status === 'released') {
@@ -1769,7 +1846,7 @@ function handleAction(action, body) {
     let okCount = 0;
     let skipCount = 0;
     const classByCode = new Map(
-      db.classes.filter((c) => canManageOwned(currentUser, c.teacher_id)).map((c) => [c.code.toUpperCase(), c])
+      db.classes.filter((c) => canManageClass(currentUser, c, db.class_teachers)).map((c) => [c.code.toUpperCase(), c])
     );
     for (const r of rows) {
       const code = String(r.class_code || '').split('|')[0].trim().toUpperCase();
@@ -1777,7 +1854,7 @@ function handleAction(action, body) {
         classByCode.get(code) ||
         db.classes.find(
           (c) =>
-            canManageOwned(currentUser, c.teacher_id) &&
+            canManageClass(currentUser, c, db.class_teachers) &&
             c.name.toLowerCase() === String(r.class_code || '').trim().toLowerCase()
         );
       const title = String(r.title || '').trim();
@@ -1822,7 +1899,7 @@ function handleAction(action, body) {
 
   if (action === 'meeting_release') {
     requireTeacher();
-    const m = db.meetings.find((x) => Number(x.id) === Number(payload.id) && canManageOwned(currentUser, x.teacher_id));
+    const m = db.meetings.find((x) => Number(x.id) === Number(payload.id) && canAccessClassItem(x.class_id, x.teacher_id));
     if (!m) throw new Error('Pertemuan tidak ditemukan.');
     m.status = 'released';
     m.calendar_sequence = Number(m.calendar_sequence || 0) + 1;
@@ -1834,7 +1911,7 @@ function handleAction(action, body) {
 
   if (action === 'meeting_cancel') {
     requireTeacher();
-    const m = db.meetings.find((x) => Number(x.id) === Number(payload.id) && canManageOwned(currentUser, x.teacher_id));
+    const m = db.meetings.find((x) => Number(x.id) === Number(payload.id) && canAccessClassItem(x.class_id, x.teacher_id));
     if (!m) throw new Error('Pertemuan tidak ditemukan.');
     m.status = 'cancelled';
     m.calendar_sequence = Number(m.calendar_sequence || 0) + 1;
@@ -1852,7 +1929,7 @@ function handleAction(action, body) {
   if (action === 'meeting_delete') {
     requireTeacher();
     const mid = Number(payload.id);
-    const mTarget = db.meetings.find((m) => Number(m.id) === mid && canManageOwned(currentUser, m.teacher_id));
+    const mTarget = db.meetings.find((m) => Number(m.id) === mid && canAccessClassItem(m.class_id, m.teacher_id));
     if (!mTarget) throw new Error('Pertemuan tidak ditemukan.');
     const sids = new Set(db.attendance_sessions.filter((s) => Number(s.meeting_id) === mid).map((s) => Number(s.id)));
     db.meetings = db.meetings.filter((m) => Number(m.id) !== mid);
@@ -1865,7 +1942,7 @@ function handleAction(action, body) {
   if (action === 'attendance_activate') {
     requireTeacher();
     const mid = Number(payload.meeting_id);
-    const m = db.meetings.find((x) => Number(x.id) === mid && canManageOwned(currentUser, x.teacher_id));
+    const m = db.meetings.find((x) => Number(x.id) === mid && canAccessClassItem(x.class_id, x.teacher_id));
     if (!m || m.status !== 'released') throw new Error('Presensi hanya dapat diaktifkan pada pertemuan berstatus Released.');
     if (db.attendance_sessions.some((s) => Number(s.meeting_id) === mid)) {
       throw new Error('Pertemuan ini sudah memiliki sesi presensi.');
@@ -1919,7 +1996,7 @@ function handleAction(action, body) {
   if (action === 'attendance_update_session') {
     requireTeacher();
     const sid = Number(payload.session_id);
-    const s = db.attendance_sessions.find((x) => Number(x.id) === sid && canManageOwned(currentUser, x.teacher_id));
+    const s = db.attendance_sessions.find((x) => Number(x.id) === sid && canAccessClassItem(x.class_id, x.teacher_id));
     if (!s) throw new Error('Sesi tidak ditemukan.');
     const open_at = String(payload.open_at || s.open_at).replace('T', ' ');
     const close_at = String(payload.close_at || s.close_at).replace('T', ' ');
@@ -1943,7 +2020,7 @@ function handleAction(action, body) {
   if (action === 'attendance_close') {
     requireTeacher();
     const sid = Number(payload.session_id);
-    const s = db.attendance_sessions.find((x) => Number(x.id) === sid && canManageOwned(currentUser, x.teacher_id));
+    const s = db.attendance_sessions.find((x) => Number(x.id) === sid && canAccessClassItem(x.class_id, x.teacher_id));
     if (!s) throw new Error('Sesi presensi tidak ditemukan.');
     if (s.status !== 'closed') {
       const members = db.class_members.filter((cm) => Number(cm.class_id) === Number(s.class_id));
@@ -1976,7 +2053,7 @@ function handleAction(action, body) {
   if (action === 'attendance_reopen') {
     requireTeacher();
     const sid = Number(payload.session_id);
-    const s = db.attendance_sessions.find((x) => Number(x.id) === sid && canManageOwned(currentUser, x.teacher_id));
+    const s = db.attendance_sessions.find((x) => Number(x.id) === sid && canAccessClassItem(x.class_id, x.teacher_id));
     if (!s) throw new Error('Sesi tidak ditemukan.');
     db.attendances = db.attendances.filter(
       (a) => !(Number(a.session_id) === sid && a.source === 'system' && a.status === 'alpha')
@@ -1995,7 +2072,7 @@ function handleAction(action, body) {
   if (action === 'attendance_delete_session') {
     requireTeacher();
     const sid = Number(payload.session_id);
-    const sTarget = db.attendance_sessions.find((x) => Number(x.id) === sid && canManageOwned(currentUser, x.teacher_id));
+    const sTarget = db.attendance_sessions.find((x) => Number(x.id) === sid && canAccessClassItem(x.class_id, x.teacher_id));
     if (!sTarget) throw new Error('Sesi tidak ditemukan.');
     db.attendance_sessions = db.attendance_sessions.filter((x) => Number(x.id) !== sid);
     db.attendances = db.attendances.filter((a) => Number(a.session_id) !== sid);
@@ -2006,7 +2083,7 @@ function handleAction(action, body) {
   if (action === 'attendance_manual_mark') {
     requireTeacher();
     const sid = Number(payload.session_id);
-    const sess = db.attendance_sessions.find((x) => Number(x.id) === sid && canManageOwned(currentUser, x.teacher_id));
+    const sess = db.attendance_sessions.find((x) => Number(x.id) === sid && canAccessClassItem(x.class_id, x.teacher_id));
     if (!sess) throw new Error('Sesi tidak ditemukan.');
     const student_id = Number(payload.student_id);
     const status = ['present', 'permission', 'sick', 'alpha'].includes(payload.status) ? payload.status : 'alpha';
@@ -2040,7 +2117,7 @@ function handleAction(action, body) {
   if (action === 'attendance_delete_mark') {
     requireTeacher();
     const sid = Number(payload.session_id);
-    const sess = db.attendance_sessions.find((x) => Number(x.id) === sid && canManageOwned(currentUser, x.teacher_id));
+    const sess = db.attendance_sessions.find((x) => Number(x.id) === sid && canAccessClassItem(x.class_id, x.teacher_id));
     if (!sess) throw new Error('Sesi tidak ditemukan.');
     const student_id = Number(payload.student_id);
     db.attendances = db.attendances.filter((a) => !(Number(a.session_id) === sid && Number(a.student_id) === student_id));
@@ -2151,6 +2228,13 @@ function handleAction(action, body) {
       created_by: Number(currentUser.id),
       created_at: nowSql(),
     });
+    if ((role === 'teacher' || role === 'admin') && Array.isArray(payload.class_ids) && payload.class_ids.length > 0) {
+      const validClsSet = new Set(db.classes.map((c) => Number(c.id)));
+      const uniqueCids = Array.from(new Set(payload.class_ids.map(Number).filter((cid) => validClsSet.has(cid))));
+      uniqueCids.forEach((cid) => {
+        db.class_teachers.push({ class_id: cid, teacher_id: newId, assigned_at: nowSql() });
+      });
+    }
     writeDb(db);
     return { ok: true, data: { createdPassword: password, ...buildBootstrap(db, currentUser) } };
   }
@@ -2186,6 +2270,22 @@ function handleAction(action, body) {
       target.is_active = Number(payload.is_active) === 1 ? 1 : 0;
       target.verification_status = 'verified';
     }
+    if (Array.isArray(payload.class_ids)) {
+      const validClsSet = new Set(db.classes.map((c) => Number(c.id)));
+      const uniqueCids = Array.from(new Set(payload.class_ids.map(Number).filter((cid) => validClsSet.has(cid))));
+      const chosenSet = new Set(uniqueCids);
+      db.class_teachers = (db.class_teachers || []).filter((ct) => Number(ct.teacher_id) !== targetId);
+      if (nextRole === 'teacher' || nextRole === 'admin') {
+        uniqueCids.forEach((cid) => {
+          db.class_teachers.push({ class_id: cid, teacher_id: targetId, assigned_at: nowSql() });
+        });
+      }
+      db.classes.forEach((c) => {
+        if (Number(c.teacher_id) === targetId && !chosenSet.has(Number(c.id)) && Number(currentUser.id) !== targetId) {
+          c.teacher_id = Number(currentUser.id);
+        }
+      });
+    }
     writeDb(db);
     return { ok: true, data: buildBootstrap(db, currentUser) };
   }
@@ -2213,6 +2313,12 @@ function handleAction(action, body) {
       throw new Error('Akun Super Admin utama atau akun yang sedang login tidak dapat dihapus.');
     }
     db.users = db.users.filter((u) => Number(u.id) !== targetId);
+    db.class_teachers = (db.class_teachers || []).filter((ct) => Number(ct.teacher_id) !== targetId);
+    db.classes.forEach((c) => {
+      if (Number(c.teacher_id) === targetId) {
+        c.teacher_id = Number(currentUser.id);
+      }
+    });
     db.class_members = db.class_members.filter((cm) => Number(cm.student_id) !== targetId);
     db.notifications = db.notifications.filter((n) => Number(n.user_id) !== targetId);
     writeDb(db);
@@ -2227,7 +2333,7 @@ function handleAction(action, body) {
     const exists = db.class_members.some(
       (cm) => Number(cm.class_id) === Number(cls.id) && Number(cm.student_id) === Number(currentUser.id)
     );
-    if (!exists && !canManageOwned(currentUser, cls.teacher_id)) {
+    if (!exists && !canManageClass(currentUser, cls, db.class_teachers)) {
       db.class_members.push({ class_id: Number(cls.id), student_id: Number(currentUser.id), joined_at: nowSql() });
       addNotification(db, {
         user_id: Number(currentUser.id),

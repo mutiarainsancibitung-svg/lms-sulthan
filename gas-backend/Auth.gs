@@ -82,16 +82,39 @@ function canManageOwned_(user, ownerId) {
   return isSuperAdmin_(user) || Number(ownerId) === Number(user && user.id);
 }
 
-function canManageStudent_(user, stu, allClasses, allMembers) {
+function getManagedClassIdMap_(user, allClasses, allClassTeachers) {
+  var map = {};
+  if (!user) return map;
+  var uid = Number(user.id);
+  var superAdmin = isSuperAdmin_(user);
+  (allClasses || []).forEach(function(c) {
+    if (superAdmin || Number(c.teacher_id) === uid) map[Number(c.id)] = true;
+  });
+  if (!superAdmin) {
+    (allClassTeachers || []).forEach(function(ct) {
+      if (Number(ct.teacher_id) === uid) map[Number(ct.class_id)] = true;
+    });
+  }
+  return map;
+}
+
+function canManageClass_(user, cls, allClassTeachers) {
+  if (!user || !cls) return false;
+  if (isSuperAdmin_(user)) return true;
+  var uid = Number(user.id);
+  if (Number(cls.teacher_id) === uid) return true;
+  return (allClassTeachers || []).some(function(ct) {
+    return Number(ct.class_id) === Number(cls.id) && Number(ct.teacher_id) === uid;
+  });
+}
+
+function canManageStudent_(user, stu, allClasses, allMembers, allClassTeachers) {
   if (!user || !stu) return false;
   if (isSuperAdmin_(user)) return true;
   var uid = Number(user.id);
   if (Number(stu.created_by) === uid) return true;
-  var myClassIds = {};
-  for (var i = 0; i < allClasses.length; i++) {
-    if (Number(allClasses[i].teacher_id) === uid) myClassIds[Number(allClasses[i].id)] = true;
-  }
-  for (var j = 0; j < allMembers.length; j++) {
+  var myClassIds = getManagedClassIdMap_(user, allClasses, allClassTeachers);
+  for (var j = 0; j < (allMembers || []).length; j++) {
     if (Number(allMembers[j].student_id) === Number(stu.id) && myClassIds[Number(allMembers[j].class_id)]) {
       return true;
     }

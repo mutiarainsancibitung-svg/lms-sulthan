@@ -60,8 +60,10 @@ function uploadFileToDrive_(fileObj, pathOrCategory, subFolderName, extraShortcu
   var commaIdx = rawB64.indexOf(',');
   var cleanB64 = commaIdx >= 0 ? rawB64.slice(commaIdx + 1) : rawB64;
   var bytes = Utilities.base64Decode(cleanB64);
-  if (bytes.length > LMS_CONFIG.MAX_UPLOAD_BYTES) {
-    throw new Error('Ukuran file melebihi batas maksimal 20 MB.');
+  var maxAllowedBytes = Number(fileObj.maxBytes || 0) > 0 ? Number(fileObj.maxBytes) : LMS_CONFIG.MAX_UPLOAD_BYTES;
+  if (bytes.length > maxAllowedBytes) {
+    var mbLabel = Math.round((maxAllowedBytes / (1024 * 1024)) * 10) / 10;
+    throw new Error('Ukuran file melebihi batas maksimal ' + mbLabel + ' MB.');
   }
 
   var segments = [];

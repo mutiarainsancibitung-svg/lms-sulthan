@@ -11,6 +11,7 @@ import {
   Power,
   Trash2,
   UserCog,
+  BookOpen,
 } from 'lucide-react';
 import { useLms } from '../context/LmsContext';
 import { Card } from '../components/ui/Card';
@@ -20,6 +21,7 @@ import { Modal } from '../components/ui/Modal';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { EmptyState } from '../components/ui/EmptyState';
 import { PasswordInput } from '../components/ui/PasswordInput';
+import { ClassMultiSelect } from '../components/ui/ClassMultiSelect';
 import { useToast } from '../components/ui/ToastProvider';
 import { isSuperAdmin, roleLabel } from '../utils/auth';
 
@@ -36,7 +38,9 @@ export function RolesPage() {
 
   const managedUsers = data?.managed_users || [];
   const classes = data?.classes || [];
+  const classTeachers = data?.class_teachers || [];
   const classMembers = data?.class_members || [];
+  const classMap = useMemo(() => new Map(classes.map((c) => [Number(c.id), c])), [classes]);
 
   const [roleFilter, setRoleFilter] = useState('all');
   const [search, setSearch] = useState('');
@@ -50,6 +54,7 @@ export function RolesPage() {
     student_no: '',
     role: 'teacher',
     password: '',
+    class_ids: [],
   });
 
   const [editModal, setEditModal] = useState(null);
@@ -59,8 +64,11 @@ export function RolesPage() {
     student_no: '',
     role: 'teacher',
     is_active: 1,
+    class_ids: [],
   });
 
+  const [mapModal, setMapModal] = useState(null);
+  const [mapClassIds, setMapClassIds] = useState([]);
   const [resetModal, setResetModal] = useState(null);
   const [newPassword, setNewPassword] = useState('');
   const [deleteTarget, setDeleteTarget] = useState(null);
@@ -71,6 +79,13 @@ export function RolesPage() {
       const tid = Number(c.teacher_id);
       if (!classIdsByTeacher.has(tid)) classIdsByTeacher.set(tid, new Set());
       classIdsByTeacher.get(tid).add(Number(c.id));
+    }
+    for (const ct of classTeachers) {
+      const tid = Number(ct.teacher_id);
+      const cid = Number(ct.class_id);
+      if (!classMap.has(cid)) continue;
+      if (!classIdsByTeacher.has(tid)) classIdsByTeacher.set(tid, new Set());
+      classIdsByTeacher.get(tid).add(cid);
     }
 
     const studentsByClass = new Map();
@@ -86,16 +101,24 @@ export function RolesPage() {
     const teacherScope = new Map();
     for (const [tid, cids] of classIdsByTeacher.entries()) {
       const distinctStudents = new Set();
+      const classCodes = [];
       for (const cid of cids) {
+        const clsObj = classMap.get(cid);
+        if (clsObj?.code) classCodes.push(clsObj.code);
         for (const sid of studentsByClass.get(cid) || []) {
           distinctStudents.add(sid);
         }
       }
-      teacherScope.set(tid, { classCount: cids.size, studentCount: distinctStudents.size });
+      teacherScope.set(tid, {
+        classCount: cids.size,
+        studentCount: distinctStudents.size,
+        classIds: Array.from(cids),
+        classCodes,
+      });
     }
 
     return { teacherScope, classCountByStudent };
-  }, [classes, classMembers]);
+  }, [classes, classTeachers, classMembers, classMap]);
 
   const counts = useMemo(() => {
     let admin = 0;
@@ -167,6 +190,25 @@ export function RolesPage() {
       await mutate('user_role_save', { user_id: editModal.id, ...editForm });
       toast.success(`Peran & data ${editForm.name} diperbarui.`);
       setEditModal(null);
+    } catch (err) {
+      toast.error(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSaveClassMapping = async (e) => {
+    e.preventDefault();
+    if (!mapModal) return;
+    setBusy(true);
+    try {
+      await mutate('user_role_save', {
+        user_id: mapModal.id,
+        role: isSuperAdmin(mapModal) ? 'admin' : mapModal.role,
+        class_ids: mapClassIds,
+      });
+      toast.success(`Pemetaan kelas untuk ${mapModal.name} diperbarui.`);
+      setMapModal(null);
     } catch (err) {
       toast.error(err.message);
     } finally {
@@ -251,6 +293,7 @@ export function RolesPage() {
               student_no: '',
               role: 'teacher',
               password: '',
+              class_ids: [],
             });
             setCreateOpen(true);
           }}
@@ -306,7 +349,7 @@ export function RolesPage() {
         <div>
           <span className="font-bold">Catatan Hak Akses:</span>{' '}
           <strong>Super Admin</strong> melihat seluruh kelas, mahasiswa, materi, dan pengaturan global LMS.{' '}
-          <strong>Guru / Dosen</strong> hanya melihat kelas yang dibuat oleh akunnya sendiri beserta mahasiswa yang didaftarkan atau terdaftar di kelasnya.
+          <strong>Guru / Dosen</strong> mengelola kelas yang dipetakan oleh Admin maupun kelas yang dibuatnya sendiri, beserta mahasiswa di dalamnya.
         </div>
       </div>
 
@@ -367,7 +410,12 @@ export function RolesPage() {
                 {filteredUsers.slice(0, 150).map((u) => {
                   const superAdmin = isSuperAdmin(u);
                   const protectedAccount = isProtectedPrimary(u);
-                  const tScope = scopeMaps.teacherScope.get(Number(u.id)) || { classCount: 0, studentCount: 0 };
+                  const tScope = scopeMaps.teacherScope.get(Number(u.id)) || {
+                    classCount: 0,
+                    studentCount: 0,
+                    classIds: [],
+                    classCodes: [],
+                  };
                   const sClasses = scopeMaps.classCountByStudent.get(Number(u.id)) || 0;
                   const roleTone = superAdmin ? 'violet' : u.role === 'teacher' ? 'emerald' : 'blue';
                   const isPending = u.verification_status === 'pending' || Number(u.is_active) === -1;
@@ -387,9 +435,27 @@ export function RolesPage() {
                         {superAdmin ? (
                           <span className="font-semibold text-violet-700">Akses Penuh ({classes.length} Kelas)</span>
                         ) : u.role === 'teacher' ? (
-                          <span>
-                            {tScope.classCount} Kelas · {tScope.studentCount} Mahasiswa
-                          </span>
+                          <div className="space-y-1">
+                            <div>
+                              {tScope.classCount} Kelas · {tScope.studentCount} Mahasiswa
+                            </div>
+                            {tScope.classCodes.length > 0 ? (
+                              <div className="flex flex-wrap gap-1">
+                                {tScope.classCodes.slice(0, 3).map((code) => (
+                                  <Badge key={code} tone="emerald">
+                                    {code}
+                                  </Badge>
+                                ))}
+                                {tScope.classCodes.length > 3 && (
+                                  <span className="text-[11px] text-slate-400 font-semibold">
+                                    +{tScope.classCodes.length - 3}
+                                  </span>
+                                )}
+                              </div>
+                            ) : (
+                              <span className="text-[11px] text-amber-700">Belum dipetakan ke kelas</span>
+                            )}
+                          </div>
                         ) : (
                           <span>{sClasses} Kelas Diikuti</span>
                         )}
@@ -401,6 +467,19 @@ export function RolesPage() {
                       </td>
                       <td className="py-3 pl-3">
                         <div className="flex items-center justify-end gap-1">
+                          {!superAdmin && u.role === 'teacher' && (
+                            <Button
+                              size="xs"
+                              variant="softPrimary"
+                              title="Petakan kelas untuk guru ini"
+                              onClick={() => {
+                                setMapModal(u);
+                                setMapClassIds(tScope.classIds || []);
+                              }}
+                            >
+                              <BookOpen className="w-3.5 h-3.5" />
+                            </Button>
+                          )}
                           <Button
                             size="xs"
                             variant="outline"
@@ -413,6 +492,7 @@ export function RolesPage() {
                                 student_no: u.student_no || '',
                                 role: superAdmin ? 'admin' : u.role === 'teacher' ? 'teacher' : 'student',
                                 is_active: Number(u.is_active) === 1 ? 1 : 0,
+                                class_ids: tScope.classIds || [],
                               });
                             }}
                           >
@@ -548,6 +628,14 @@ export function RolesPage() {
               inputClassName="bg-white py-2"
             />
           </div>
+          {createForm.role === 'teacher' && classes.length > 0 && (
+            <ClassMultiSelect
+              classes={classes}
+              selectedIds={createForm.class_ids}
+              onChange={(ids) => setCreateForm({ ...createForm, class_ids: ids })}
+              label="Petakan ke Kelas yang Sudah Ada (opsional)"
+            />
+          )}
         </form>
       </Modal>
 
@@ -628,6 +716,44 @@ export function RolesPage() {
               </select>
             </div>
           )}
+          {editForm.role === 'teacher' && classes.length > 0 && (
+            <ClassMultiSelect
+              classes={classes}
+              selectedIds={editForm.class_ids}
+              onChange={(ids) => setEditForm({ ...editForm, class_ids: ids })}
+              label="Kelas yang Diampu / Dipetakan"
+            />
+          )}
+        </form>
+      </Modal>
+
+      {/* Modal Pemetaan Kelas Guru */}
+      <Modal
+        open={Boolean(mapModal)}
+        onClose={() => setMapModal(null)}
+        title={`Petakan Kelas: ${mapModal?.name || ''}`}
+        subtitle="Pilih kelas yang sudah ada agar dapat diakses & dikelola oleh guru ini"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setMapModal(null)}>
+              Batal
+            </Button>
+            <Button type="submit" form="mapGuruClassForm" loading={busy}>
+              Simpan Pemetaan Kelas
+            </Button>
+          </>
+        }
+      >
+        <form id="mapGuruClassForm" onSubmit={handleSaveClassMapping} className="space-y-3">
+          <ClassMultiSelect
+            classes={classes}
+            selectedIds={mapClassIds}
+            onChange={setMapClassIds}
+            label={`Pilih Kelas (${mapClassIds.length} dipilih)`}
+          />
+          <p className="text-[11px] text-slate-500">
+            Selain kelas yang dipetakan di sini, Guru tetap dapat membuat kelas baru secara mandiri lewat menu Kelas Saya.
+          </p>
         </form>
       </Modal>
 

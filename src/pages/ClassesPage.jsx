@@ -29,11 +29,30 @@ export function ClassesPage({ onNavigate }) {
   const isTeacher = isTeacherRole(user);
   const isAdmin = isSuperAdmin(user);
   const classes = data?.classes || [];
+  const classTeachers = data?.class_teachers || [];
   const teachers = data?.teachers || [];
   const teacherMap = useMemo(
     () => new Map(teachers.map((t) => [Number(t.id), t])),
     [teachers]
   );
+  const classAssignedTeachersMap = useMemo(() => {
+    const map = new Map();
+    for (const c of classes) {
+      const cid = Number(c.id);
+      const list = [];
+      const owner = teacherMap.get(Number(c.teacher_id));
+      if (owner) list.push(owner);
+      map.set(cid, list);
+    }
+    for (const ct of classTeachers) {
+      const cid = Number(ct.class_id);
+      const t = teacherMap.get(Number(ct.teacher_id));
+      if (!t || !map.has(cid)) continue;
+      const arr = map.get(cid);
+      if (!arr.some((x) => Number(x.id) === Number(t.id))) arr.push(t);
+    }
+    return map;
+  }, [classes, classTeachers, teacherMap]);
   const members = data?.class_members || [];
   const materials = data?.material_classes || [];
   const assignmentClasses = data?.assignment_classes || [];
@@ -291,9 +310,9 @@ export function ClassesPage({ onNavigate }) {
                   <h3 className="text-base font-extrabold text-slate-800 leading-snug line-clamp-2 group-hover:text-emerald-700 transition-colors">
                     {cls.name}
                   </h3>
-                  {isAdmin && teacherMap.get(Number(cls.teacher_id)) && (
+                  {isAdmin && (classAssignedTeachersMap.get(Number(cls.id)) || []).length > 0 && (
                     <p className="text-[11px] font-semibold text-emerald-700 mt-1 truncate">
-                      Pengampu: {teacherMap.get(Number(cls.teacher_id)).name}
+                      Pengampu: {classAssignedTeachersMap.get(Number(cls.id)).map((t) => t.name).join(', ')}
                     </p>
                   )}
 

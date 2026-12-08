@@ -5,12 +5,13 @@ var TABLE_SCHEMAS = {
   settings: ['key', 'value'],
   users: ['id', 'username', 'password_hash', 'initial_password', 'name', 'email', 'student_no', 'role', 'is_active', 'created_at', 'auth_v2_hash', 'verification_status', 'created_by'],
   classes: ['id', 'teacher_id', 'name', 'code', 'description', 'theme_color', 'logo_url', 'background_url', 'created_at'],
+  class_teachers: ['class_id', 'teacher_id', 'assigned_at'],
   class_members: ['class_id', 'student_id', 'joined_at'],
   announcements: ['id', 'teacher_id', 'title', 'body', 'link', 'created_at'],
   announcement_classes: ['announcement_id', 'class_id'],
   materials: ['id', 'teacher_id', 'title', 'description', 'url', 'created_at', 'material_type', 'drive_file_id', 'file_name', 'file_mime', 'file_size'],
   material_classes: ['material_id', 'class_id'],
-  assignments: ['id', 'teacher_id', 'title', 'description', 'due_at', 'allow_late', 'created_at'],
+  assignments: ['id', 'teacher_id', 'title', 'description', 'due_at', 'allow_late', 'created_at', 'submission_mode', 'max_file_mb'],
   assignment_classes: ['assignment_id', 'class_id'],
   submissions: ['id', 'assignment_id', 'student_id', 'submission_url', 'student_note', 'submitted_at', 'grade', 'teacher_comment', 'graded_at', 'submission_type', 'drive_file_id', 'file_name', 'file_mime', 'file_size'],
   assignment_returns: ['assignment_id', 'student_id', 'returned_by', 'reason', 'special_due_at', 'status', 'returned_at', 'resubmitted_at'],
@@ -30,7 +31,7 @@ var NUMERIC_FIELDS = {
   is_active: true, allow_late: true, is_read: true, file_size: true, used: true,
   duration_minutes: true, attendance_open_before_minutes: true, attendance_close_after_minutes: true,
   require_location: true, attendance_require_location: true, radius_m: true, attendance_radius_m: true,
-  reminder_24h: true, reminder_1h: true, meeting_number: true, calendar_sequence: true, created_by: true
+  reminder_24h: true, reminder_1h: true, meeting_number: true, calendar_sequence: true, created_by: true, max_file_mb: true
 };
 
 var FLOAT_FIELDS = {

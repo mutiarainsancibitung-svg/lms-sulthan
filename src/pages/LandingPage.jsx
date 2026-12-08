@@ -88,11 +88,8 @@ export function LandingPage({ onNavigateAuth }) {
 
           <div className="flex items-center gap-2.5">
             <LiveClock compact className="hidden xl:inline-flex" />
-            <Button variant="outline" size="sm" onClick={() => onNavigateAuth('login')}>
-              Masuk
-            </Button>
-            <Button variant="primary" size="sm" onClick={() => onNavigateAuth('register')}>
-              Daftar Akun Google
+            <Button variant="primary" size="sm" onClick={() => onNavigateAuth('login')}>
+              Masuk Portal
             </Button>
           </div>
         </div>
@@ -201,8 +198,8 @@ export function LandingPage({ onNavigateAuth }) {
                   <span>Masuk ke Portal</span>
                   <ArrowRight className="w-4 h-4" />
                 </Button>
-                <Button size="lg" variant="outline" onClick={() => onNavigateAuth('register')}>
-                  <span>Daftar via Akun Google</span>
+                <Button size="lg" variant="outline" onClick={() => onNavigateAuth('reset')}>
+                  <span>Reset Password</span>
                 </Button>
               </div>
 
@@ -344,10 +341,10 @@ export function LandingPage({ onNavigateAuth }) {
               <span>Siap Memulai Perkuliahan?</span>
             </div>
             <h2 className="text-2xl sm:text-3xl font-extrabold leading-snug">
-              Masuk dengan Akun Anda atau Daftar Cepat via Akun Google
+              Masuk ke Portal Perkuliahan Digital Terpadu
             </h2>
             <p className="text-sm text-emerald-50 mt-2">
-              Lupa password akun lama? Reset langsung dengan memasukkan alamat Akun Google yang terdaftar di database LMS.
+              Gunakan akun mahasiswa atau dosen yang terdaftar. Lupa password? Reset langsung dengan email terdaftar Anda.
             </p>
           </div>
           <div className="flex flex-wrap gap-3 shrink-0">

@@ -163,8 +163,22 @@ function buildBootstrapData_(user) {
     var classes = allClasses.filter(function(c) { return Number(c.teacher_id) === uid; });
     var classIds = {};
     classes.forEach(function(c) { classIds[Number(c.id)] = true; });
-    var class_members = allMembers.filter(function(cm) { return classIds[Number(cm.class_id)]; });
-    var students = allUsers.filter(function(u) { return u.role === 'student'; }).map(sanitizeUser_);
+    var allStuSanitized = allUsers.filter(function(u) { return u.role === 'student'; }).map(sanitizeUser_);
+    var pendingIds = {};
+    var pending_students = [];
+    var students = [];
+    allStuSanitized.forEach(function(s) {
+      if (s.verification_status === 'pending') {
+        pendingIds[Number(s.id)] = true;
+        s.requested_class_ids = allMembers
+          .filter(function(cm) { return Number(cm.student_id) === Number(s.id); })
+          .map(function(cm) { return Number(cm.class_id); });
+        pending_students.push(s);
+      } else {
+        students.push(s);
+      }
+    });
+    var class_members = allMembers.filter(function(cm) { return classIds[Number(cm.class_id)] && !pendingIds[Number(cm.student_id)]; });
 
     var announcements = allAnns.filter(function(a) { return Number(a.teacher_id) === uid; });
     var annIds = {};
@@ -197,6 +211,7 @@ function buildBootstrapData_(user) {
       classes: classes,
       class_members: class_members,
       students: students,
+      pending_students: pending_students,
       participants: students,
       announcements: announcements,
       announcement_classes: announcement_classes,
@@ -295,73 +310,89 @@ function dispatchAction_(action, body) {
         settings: getSettingsMap_(),
         stats: {
           classes: pubClasses.length,
-          students: pubUsers.filter(function(u) { return u.role === 'student'; }).length,
+          students: pubUsers.filter(function(u) { return u.role === 'student' && Number(u.is_active === '' ? 1 : u.is_active) === 1; }).length,
           materials: readTable_('materials').length,
           assignments: readTable_('assignments').length
         },
         featuredClasses: pubClasses.slice(0, 4).map(function(c) {
+          return { id: Number(c.id), name: c.name, code: c.code };
+        }),
+        classes: pubClasses.map(function(c) {
           return { id: Number(c.id), name: c.name, code: c.code };
         })
       }
     };
   }
 
-  if (action === 'auth_google_signin') {
-    var gEmail = String(payload.google_email || '').trim().toLowerCase();
-    var gName = String(payload.google_name || '').trim();
+  if (action === 'auth_register' || action === 'auth_google_signin') {
+    var gEmail = String(payload.email || payload.google_email || '').trim().toLowerCase();
+    var gName = String(payload.name || payload.google_name || '').trim();
     var gNo = String(payload.student_no || '').trim();
+    var gClassId = Number(payload.class_id || 0);
     var gCode = String(payload.class_code || '').trim().toUpperCase();
     var gPass = String(payload.password || '').trim();
-    if (payload.id_token) {
-      var tokRes = UrlFetchApp.fetch('https://oauth2.googleapis.com/tokeninfo?id_token=' + encodeURIComponent(payload.id_token), { muteHttpExceptions: true });
-      if (tokRes.getResponseCode() !== 200) return { ok: false, error: 'Token Akun Google tidak valid.' };
-      var tokInfo = JSON.parse(tokRes.getContentText());
-      if (!tokInfo.email || tokInfo.email_verified !== 'true') return { ok: false, error: 'Email Akun Google belum terverifikasi.' };
-      gEmail = String(tokInfo.email).toLowerCase();
-      if (!gName && tokInfo.name) gName = String(tokInfo.name);
-    }
-    if (!gEmail || gEmail.indexOf('@') < 1) return { ok: false, error: 'Masukkan alamat Akun Google yang valid.' };
+    if (!gEmail || gEmail.indexOf('@') < 1) return { ok: false, error: 'Masukkan alamat email yang valid.' };
+    if (!gName) return { ok: false, error: 'Nama lengkap wajib diisi.' };
+    if (gPass.length < 8) return { ok: false, error: 'Password minimal 8 karakter.' };
+
     var gUsers = readTable_('users');
-    var gUser = gUsers.find(function(u) { return String(u.email || '').toLowerCase() === gEmail; });
-    if (gUser) {
-      if (Number(gUser.is_active === '' ? 1 : gUser.is_active) !== 1) return { ok: false, error: 'Akun dinonaktifkan oleh admin.' };
-      if (gCode) {
-        var jCls = readTable_('classes').find(function(c) { return String(c.code).toUpperCase() === gCode; });
-        var jCms = readTable_('class_members');
-        if (jCls && !jCms.some(function(cm) { return Number(cm.class_id) === Number(jCls.id) && Number(cm.student_id) === Number(gUser.id); })) {
-          jCms.push({ class_id: Number(jCls.id), student_id: Number(gUser.id), joined_at: nowSql_() });
-          writeTable_('class_members', jCms);
-        }
+    var existingEmailUser = gUsers.find(function(u) { return String(u.email || '').toLowerCase() === gEmail; });
+    if (existingEmailUser) {
+      if (Number(existingEmailUser.is_active) === -1 || String(existingEmailUser.verification_status || '') === 'pending') {
+        return { ok: false, error: 'Email ini sudah mendaftar dan sedang menunggu verifikasi Dosen/Admin.' };
       }
-      var gBoot = buildBootstrapData_(gUser);
-      gBoot.token = signToken_(gUser);
-      gBoot.isNewUser = false;
-      return { ok: true, data: gBoot };
+      return { ok: false, error: 'Email sudah terdaftar di LMS. Silakan masuk atau gunakan Lupa Password.' };
     }
-    if (!gName) return { ok: false, error: 'Akun Google belum terdaftar. Lengkapi nama lengkap untuk mendaftar.', needsRegistration: true };
+
+    var allRegClasses = readTable_('classes');
+    var targetGCls = null;
+    if (gClassId > 0) {
+      targetGCls = allRegClasses.find(function(c) { return Number(c.id) === gClassId; });
+      if (!targetGCls) return { ok: false, error: 'Kelas yang dipilih tidak ditemukan.' };
+    } else if (gCode) {
+      targetGCls = allRegClasses.find(function(c) { return String(c.code).toUpperCase() === gCode; });
+      if (!targetGCls) return { ok: false, error: 'Kode kelas "' + gCode + '" tidak ditemukan.' };
+    }
+
     var baseUname = gEmail.split('@')[0].replace(/[^a-zA-Z0-9._-]/g, '') || ('user' + Date.now());
     if (gUsers.some(function(u) { return String(u.username).toLowerCase() === baseUname.toLowerCase(); })) {
       baseUname = baseUname + '_' + Math.floor(100 + Math.random() * 899);
     }
-    var usePass = gPass.length >= 8 ? gPass : ('GAuth@' + Math.floor(100000 + Math.random() * 899999));
     var newGId = nextId_(gUsers);
-    gUser = {
-      id: newGId, username: baseUname, password_hash: '', auth_v2_hash: hashPasswordV2_(usePass),
-      initial_password: null, name: gName, email: gEmail, student_no: gNo, role: 'student', is_active: 1, created_at: nowSql_()
+    var newRegUser = {
+      id: newGId, username: baseUname, password_hash: '', auth_v2_hash: hashPasswordV2_(gPass),
+      initial_password: null, name: gName, email: gEmail, student_no: gNo, role: 'student',
+      is_active: -1, verification_status: 'pending', created_at: nowSql_()
     };
-    gUsers.push(gUser);
+    gUsers.push(newRegUser);
     writeTable_('users', gUsers);
-    if (gCode) {
-      var targetGCls = readTable_('classes').find(function(c) { return String(c.code).toUpperCase() === gCode; });
-      if (!targetGCls) return { ok: false, error: 'Kode kelas "' + gCode + '" tidak ditemukan.' };
+
+    if (targetGCls) {
       var cmsG = readTable_('class_members');
       cmsG.push({ class_id: Number(targetGCls.id), student_id: newGId, joined_at: nowSql_() });
       writeTable_('class_members', cmsG);
     }
-    var regBoot = buildBootstrapData_(gUser);
-    regBoot.token = signToken_(gUser);
-    regBoot.isNewUser = true;
-    return { ok: true, data: regBoot };
+
+    var notifyTeacherRow = targetGCls
+      ? gUsers.find(function(u) { return Number(u.id) === Number(targetGCls.teacher_id); })
+      : gUsers.find(function(u) { return u.role === 'teacher'; });
+    if (notifyTeacherRow) {
+      var regNotifs = readTable_('notifications');
+      var regClsInfo = targetGCls ? ('Memilih kelas ' + targetGCls.code + ' - ' + targetGCls.name) : 'Belum memilih kelas';
+      addNotification_(regNotifs, notifyTeacherRow.id, 'student.registered', 'Pendaftar Baru Menunggu Verifikasi: ' + gName, regClsInfo + '. Verifikasi di menu Mahasiswa.', '/students');
+      writeTable_('notifications', regNotifs);
+    }
+
+    return {
+      ok: true,
+      data: {
+        pendingVerification: true,
+        username: baseUname,
+        email: gEmail,
+        name: gName,
+        className: targetGCls ? (targetGCls.code + ' · ' + targetGCls.name) : ''
+      }
+    };
   }
 
   if (action === 'auth_request_reset') {
@@ -442,6 +473,9 @@ function dispatchAction_(action, body) {
     }
     if (!user || !verifyPassword_(password, user)) {
       return { ok: false, error: 'Username atau password salah.' };
+    }
+    if (Number(user.is_active) === -1 || String(user.verification_status || '') === 'pending') {
+      return { ok: false, error: 'Akun Anda sedang menunggu verifikasi Dosen/Admin.' };
     }
     if (Number(user.is_active === '' ? 1 : user.is_active) !== 1) {
       return { ok: false, error: 'Akun ini sedang dinonaktifkan oleh admin.' };
@@ -723,11 +757,76 @@ function dispatchAction_(action, body) {
     return { ok: true, data: rBoot };
   }
 
+  if (action === 'student_verify') {
+    requireTeacher();
+    var verIds = (payload.student_ids || (payload.student_id ? [payload.student_id] : [])).map(Number).filter(Boolean);
+    if (!verIds.length) throw new Error('Pilih minimal satu pendaftar untuk diverifikasi.');
+    var targetClsId = Number(payload.target_class_id || 0);
+    var allVerClasses = readTable_('classes');
+    var verClsMap = {};
+    allVerClasses.forEach(function(c) { verClsMap[Number(c.id)] = c; });
+    if (targetClsId > 0 && !verClsMap[targetClsId]) throw new Error('Kelas tujuan tidak ditemukan.');
+
+    var verMembers = readTable_('class_members');
+    var missingNames = [];
+    var matchedStudents = [];
+    verIds.forEach(function(sid) {
+      var s = allUsers.find(function(u) { return Number(u.id) === sid && u.role === 'student'; });
+      if (!s) return;
+      matchedStudents.push(s);
+      if (targetClsId === 0) {
+        var hasClass = verMembers.some(function(cm) { return Number(cm.student_id) === sid; });
+        if (!hasClass) missingNames.push(s.name);
+      }
+    });
+    if (!matchedStudents.length) throw new Error('Pendaftar tidak ditemukan.');
+    if (missingNames.length) {
+      throw new Error('Pendaftar berikut belum memiliki kelas: ' + missingNames.join(', ') + '. Pilih kelas tujuan terlebih dahulu.');
+    }
+
+    var verNotifs = readTable_('notifications');
+    matchedStudents.forEach(function(s) {
+      var sid = Number(s.id);
+      if (targetClsId > 0) {
+        verMembers = verMembers.filter(function(cm) { return Number(cm.student_id) !== sid; });
+        verMembers.push({ class_id: targetClsId, student_id: sid, joined_at: nowSql_() });
+      }
+      s.is_active = 1;
+      s.verification_status = 'verified';
+      var stuClsNames = verMembers
+        .filter(function(cm) { return Number(cm.student_id) === sid; })
+        .map(function(cm) { return verClsMap[Number(cm.class_id)] ? verClsMap[Number(cm.class_id)].name : ''; })
+        .filter(Boolean);
+      addNotification_(verNotifs, sid, 'account.verified', 'Akun Terverifikasi!', 'Akun Anda telah disetujui dan masuk kelas: ' + (stuClsNames.join(', ') || '-'), '/classes');
+    });
+    writeTable_('users', allUsers);
+    writeTable_('class_members', verMembers);
+    writeTable_('notifications', verNotifs);
+    var vBoot = buildBootstrapData_(currentUser);
+    vBoot.verifiedCount = matchedStudents.length;
+    return { ok: true, data: vBoot };
+  }
+
+  if (action === 'student_reject') {
+    requireTeacher();
+    var rejIds = (payload.student_ids || (payload.student_id ? [payload.student_id] : [])).map(Number).filter(Boolean);
+    if (!rejIds.length) throw new Error('Pilih minimal satu pendaftar untuk ditolak.');
+    var rejSet = {};
+    rejIds.forEach(function(rid) { rejSet[rid] = true; });
+    writeTable_('users', allUsers.filter(function(u) { return !(rejSet[Number(u.id)] && u.role === 'student'); }));
+    writeTable_('class_members', readTable_('class_members').filter(function(cm) { return !rejSet[Number(cm.student_id)]; }));
+    writeTable_('notifications', readTable_('notifications').filter(function(n) { return !rejSet[Number(n.user_id)]; }));
+    var rejBoot = buildBootstrapData_(currentUser);
+    rejBoot.rejectedCount = rejIds.length;
+    return { ok: true, data: rejBoot };
+  }
+
   if (action === 'student_toggle_active') {
     requireTeacher();
     var togStu = allUsers.find(function(u) { return Number(u.id) === Number(payload.student_id) && u.role === 'student'; });
     if (!togStu) throw new Error('Peserta tidak ditemukan.');
     togStu.is_active = Number(togStu.is_active) === 1 ? 0 : 1;
+    togStu.verification_status = 'verified';
     writeTable_('users', allUsers);
     return { ok: true, data: buildBootstrapData_(currentUser) };
   }
@@ -747,10 +846,15 @@ function dispatchAction_(action, body) {
   if (action === 'student_export_passwords') {
     requireTeacher();
     var rowsExp = allUsers.filter(function(u) { return u.role === 'student'; }).map(function(s) {
+      var stLabel = Number(s.is_active) === -1 || String(s.verification_status || '') === 'pending'
+        ? 'Menunggu Verifikasi'
+        : Number(s.is_active) === 1
+          ? 'Aktif'
+          : 'Nonaktif';
       return {
         name: s.name, username: s.username, email: s.email || '',
         student_no: s.student_no || '', initial_password: s.initial_password || '(Sudah diganti peserta)',
-        status: Number(s.is_active) === 1 ? 'Aktif' : 'Nonaktif'
+        status: stLabel
       };
     });
     return { ok: true, data: { rows: rowsExp } };

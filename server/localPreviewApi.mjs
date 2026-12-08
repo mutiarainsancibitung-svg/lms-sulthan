@@ -128,6 +128,8 @@ function hashPasswordV2(plain) {
 
 function sanitizeUser(u) {
   if (!u) return null;
+  const rawActive = u.is_active === '' || u.is_active === null || u.is_active === undefined ? 1 : Number(u.is_active);
+  const verification_status = rawActive === -1 || u.verification_status === 'pending' ? 'pending' : 'verified';
   return {
     id: Number(u.id),
     username: u.username,
@@ -135,7 +137,8 @@ function sanitizeUser(u) {
     email: u.email || '',
     student_no: u.student_no || '',
     role: u.role,
-    is_active: Number(u.is_active ?? 1),
+    is_active: rawActive,
+    verification_status,
     created_at: u.created_at || '',
   };
 }
@@ -325,11 +328,24 @@ function buildBootstrap(db, user) {
   if (user.role === 'teacher') {
     const classes = db.classes.filter((c) => Number(c.teacher_id) === uid);
     const classIds = new Set(classes.map((c) => Number(c.id)));
-    const class_members = db.class_members.filter((cm) => classIds.has(Number(cm.class_id)));
-    const studentIdSet = new Set(class_members.map((cm) => Number(cm.student_id)));
-    const students = db.users
-      .filter((u) => u.role === 'student' && (studentIdSet.has(Number(u.id)) || true))
-      .map(sanitizeUser);
+    const allStuSanitized = db.users.filter((u) => u.role === 'student').map(sanitizeUser);
+    const pendingIds = new Set();
+    const pending_students = [];
+    const students = [];
+    for (const s of allStuSanitized) {
+      if (s.verification_status === 'pending') {
+        pendingIds.add(Number(s.id));
+        s.requested_class_ids = db.class_members
+          .filter((cm) => Number(cm.student_id) === Number(s.id))
+          .map((cm) => Number(cm.class_id));
+        pending_students.push(s);
+      } else {
+        students.push(s);
+      }
+    }
+    const class_members = db.class_members.filter(
+      (cm) => classIds.has(Number(cm.class_id)) && !pendingIds.has(Number(cm.student_id))
+    );
 
     const announcements = db.announcements.filter((a) => Number(a.teacher_id) === uid);
     const annIds = new Set(announcements.map((a) => Number(a.id)));
@@ -363,6 +379,7 @@ function buildBootstrap(db, user) {
       classes,
       class_members,
       students,
+      pending_students,
       participants: students,
       announcements,
       announcement_classes,
@@ -475,7 +492,7 @@ function handleAction(action, body) {
         settings: settingsMap(db),
         stats: {
           classes: db.classes.length,
-          students: db.users.filter((u) => u.role === 'student').length,
+          students: db.users.filter((u) => u.role === 'student' && Number(u.is_active ?? 1) === 1).length,
           materials: db.materials.length,
           assignments: db.assignments.length,
         },
@@ -484,78 +501,103 @@ function handleAction(action, body) {
           name: c.name,
           code: c.code,
         })),
+        classes: db.classes.map((c) => ({
+          id: Number(c.id),
+          name: c.name,
+          code: c.code,
+        })),
       },
     };
   }
 
-  if (action === 'auth_google_signin') {
-    const email = String(payload.google_email || '').trim().toLowerCase();
-    const name = String(payload.google_name || '').trim();
+  if (action === 'auth_register' || action === 'auth_google_signin') {
+    const email = String(payload.email || payload.google_email || '').trim().toLowerCase();
+    const name = String(payload.name || payload.google_name || '').trim();
     const studentNo = String(payload.student_no || '').trim();
+    const classId = Number(payload.class_id || 0);
     const classCode = String(payload.class_code || '').trim().toUpperCase();
     const password = String(payload.password || '').trim();
+
     if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      return { ok: false, error: 'Masukkan alamat Akun Google yang valid.' };
+      return { ok: false, error: 'Masukkan alamat email yang valid.' };
     }
-    let user = db.users.find((u) => String(u.email || '').toLowerCase() === email);
-    if (user) {
-      if (Number(user.is_active ?? 1) !== 1) {
-        return { ok: false, error: 'Akun ini sedang dinonaktifkan oleh admin.' };
-      }
-      if (classCode) {
-        const targetCls = db.classes.find((c) => c.code.toUpperCase() === classCode);
-        if (targetCls && !db.class_members.some((cm) => Number(cm.class_id) === Number(targetCls.id) && Number(cm.student_id) === Number(user.id))) {
-          db.class_members.push({ class_id: Number(targetCls.id), student_id: Number(user.id), joined_at: nowSql() });
-          writeDb(db);
-        }
-      }
-      const token = signToken(user);
-      return { ok: true, data: { token, isNewUser: false, ...buildBootstrap(db, user) } };
+    if (!name) {
+      return { ok: false, error: 'Nama lengkap wajib diisi.' };
+    }
+    if (password.length < 8) {
+      return { ok: false, error: 'Password minimal 8 karakter.' };
     }
 
-    // Registration flow for new Google user
-    if (!name) {
-      return { ok: false, error: 'Akun Google belum terdaftar. Lengkapi nama lengkap untuk mendaftar.', needsRegistration: true };
+    const existingUser = db.users.find((u) => String(u.email || '').toLowerCase() === email);
+    if (existingUser) {
+      if (Number(existingUser.is_active) === -1 || existingUser.verification_status === 'pending') {
+        return { ok: false, error: 'Email ini sudah mendaftar dan sedang menunggu verifikasi Dosen/Admin.' };
+      }
+      return { ok: false, error: 'Email sudah terdaftar di LMS. Silakan masuk atau gunakan Lupa Password.' };
     }
+
+    let targetCls = null;
+    if (classId > 0) {
+      targetCls = db.classes.find((c) => Number(c.id) === classId);
+      if (!targetCls) return { ok: false, error: 'Kelas yang dipilih tidak ditemukan.' };
+    } else if (classCode) {
+      targetCls = db.classes.find((c) => c.code.toUpperCase() === classCode);
+      if (!targetCls) {
+        return { ok: false, error: `Kode kelas "${classCode}" tidak ditemukan. Kosongkan atau periksa kembali.` };
+      }
+    }
+
     const rawUsername = email.split('@')[0].replace(/[^a-zA-Z0-9._-]/g, '');
     let username = rawUsername || `user${Date.now()}`;
     if (db.users.some((u) => u.username.toLowerCase() === username.toLowerCase())) {
       username = `${username}_${Math.floor(100 + Math.random() * 899)}`;
     }
-    const finalPass = password.length >= 8 ? password : `GAuth@${Math.floor(100000 + Math.random() * 899999)}`;
     const newId = nextId(db.users);
-    user = {
+    const newUser = {
       id: newId,
       username,
-      password_hash: bcrypt.hashSync(finalPass, 10),
-      auth_v2_hash: hashPasswordV2(finalPass),
+      password_hash: bcrypt.hashSync(password, 10),
+      auth_v2_hash: hashPasswordV2(password),
       initial_password: null,
       name,
       email,
       student_no: studentNo,
       role: 'student',
-      is_active: 1,
+      is_active: -1,
+      verification_status: 'pending',
       created_at: nowSql(),
     };
-    db.users.push(user);
+    db.users.push(newUser);
 
-    if (classCode) {
-      const targetCls = db.classes.find((c) => c.code.toUpperCase() === classCode);
-      if (!targetCls) {
-        return { ok: false, error: `Kode kelas "${classCode}" tidak ditemukan. Kosongkan kode atau periksa kembali.` };
-      }
+    if (targetCls) {
       db.class_members.push({ class_id: Number(targetCls.id), student_id: newId, joined_at: nowSql() });
     }
-    addNotification(db, {
-      user_id: newId,
-      event_key: 'account.welcome',
-      title: 'Selamat datang di LMS SULTHAN!',
-      message: 'Akun Anda berhasil didaftarkan menggunakan Akun Google. Gunakan kode kelas untuk bergabung ke mata kuliah.',
-      action_url: '/classes',
-    });
+
+    const teacherRow = targetCls
+      ? db.users.find((u) => Number(u.id) === Number(targetCls.teacher_id))
+      : db.users.find((u) => u.role === 'teacher');
+    if (teacherRow) {
+      const clsInfo = targetCls ? `Memilih kelas ${targetCls.code} - ${targetCls.name}` : 'Belum memilih kelas';
+      addNotification(db, {
+        user_id: Number(teacherRow.id),
+        event_key: 'student.registered',
+        title: `Pendaftar Baru Menunggu Verifikasi: ${name}`,
+        message: `${clsInfo}. Verifikasi melalui menu Mahasiswa.`,
+        action_url: '/students',
+      });
+    }
+
     writeDb(db);
-    const token = signToken(user);
-    return { ok: true, data: { token, isNewUser: true, ...buildBootstrap(db, user) } };
+    return {
+      ok: true,
+      data: {
+        pendingVerification: true,
+        username,
+        email,
+        name,
+        className: targetCls ? `${targetCls.code} · ${targetCls.name}` : '',
+      },
+    };
   }
 
   if (action === 'auth_request_reset') {
@@ -655,6 +697,9 @@ function handleAction(action, body) {
     }
     if (!user || !verifyPassword(password, user)) {
       return { ok: false, error: 'Username atau password salah.' };
+    }
+    if (Number(user.is_active) === -1 || user.verification_status === 'pending') {
+      return { ok: false, error: 'Akun Anda sedang menunggu verifikasi Dosen/Admin.' };
     }
     if (Number(user.is_active ?? 1) !== 1) {
       return { ok: false, error: 'Akun ini sedang dinonaktifkan oleh admin.' };
@@ -986,12 +1031,73 @@ function handleAction(action, body) {
     return { ok: true, data: { newPassword: newPass, ...buildBootstrap(db, currentUser) } };
   }
 
+  if (action === 'student_verify') {
+    requireTeacher();
+    const verIds = (payload.student_ids || (payload.student_id ? [payload.student_id] : [])).map(Number).filter(Boolean);
+    if (!verIds.length) throw new Error('Pilih minimal satu pendaftar untuk diverifikasi.');
+    const targetClsId = Number(payload.target_class_id || 0);
+    const clsMap = new Map(db.classes.map((c) => [Number(c.id), c]));
+    if (targetClsId > 0 && !clsMap.has(targetClsId)) throw new Error('Kelas tujuan tidak ditemukan.');
+
+    const missingNames = [];
+    const matchedStudents = [];
+    for (const sid of verIds) {
+      const s = db.users.find((u) => Number(u.id) === sid && u.role === 'student');
+      if (!s) continue;
+      matchedStudents.push(s);
+      if (targetClsId === 0) {
+        const hasCls = db.class_members.some((cm) => Number(cm.student_id) === sid);
+        if (!hasCls) missingNames.push(s.name);
+      }
+    }
+    if (!matchedStudents.length) throw new Error('Pendaftar tidak ditemukan.');
+    if (missingNames.length > 0) {
+      throw new Error(`Pendaftar berikut belum memiliki kelas: ${missingNames.join(', ')}. Pilih kelas tujuan terlebih dahulu.`);
+    }
+
+    for (const s of matchedStudents) {
+      const sid = Number(s.id);
+      if (targetClsId > 0) {
+        db.class_members = db.class_members.filter((cm) => Number(cm.student_id) !== sid);
+        db.class_members.push({ class_id: targetClsId, student_id: sid, joined_at: nowSql() });
+      }
+      s.is_active = 1;
+      s.verification_status = 'verified';
+      const stuClsNames = db.class_members
+        .filter((cm) => Number(cm.student_id) === sid)
+        .map((cm) => clsMap.get(Number(cm.class_id))?.name)
+        .filter(Boolean);
+      addNotification(db, {
+        user_id: sid,
+        event_key: 'account.verified',
+        title: 'Akun Terverifikasi!',
+        message: `Akun Anda telah disetujui dan masuk kelas: ${stuClsNames.join(', ') || '-'}.`,
+        action_url: '/classes',
+      });
+    }
+    writeDb(db);
+    return { ok: true, data: { verifiedCount: matchedStudents.length, ...buildBootstrap(db, currentUser) } };
+  }
+
+  if (action === 'student_reject') {
+    requireTeacher();
+    const rejIds = (payload.student_ids || (payload.student_id ? [payload.student_id] : [])).map(Number).filter(Boolean);
+    if (!rejIds.length) throw new Error('Pilih minimal satu pendaftar untuk ditolak.');
+    const rejSet = new Set(rejIds);
+    db.users = db.users.filter((u) => !(rejSet.has(Number(u.id)) && u.role === 'student'));
+    db.class_members = db.class_members.filter((cm) => !rejSet.has(Number(cm.student_id)));
+    db.notifications = db.notifications.filter((n) => !rejSet.has(Number(n.user_id)));
+    writeDb(db);
+    return { ok: true, data: { rejectedCount: rejIds.length, ...buildBootstrap(db, currentUser) } };
+  }
+
   if (action === 'student_toggle_active') {
     requireTeacher();
     const sid = Number(payload.student_id);
     const st = db.users.find((u) => Number(u.id) === sid && u.role === 'student');
     if (!st) throw new Error('Peserta tidak ditemukan.');
     st.is_active = Number(st.is_active) === 1 ? 0 : 1;
+    st.verification_status = 'verified';
     writeDb(db);
     return { ok: true, data: buildBootstrap(db, currentUser) };
   }
@@ -1019,7 +1125,12 @@ function handleAction(action, body) {
         email: s.email || '',
         student_no: s.student_no || '',
         initial_password: s.initial_password || '(Sudah diganti peserta)',
-        status: Number(s.is_active) === 1 ? 'Aktif' : 'Nonaktif',
+        status:
+          Number(s.is_active) === -1 || s.verification_status === 'pending'
+            ? 'Menunggu Verifikasi'
+            : Number(s.is_active) === 1
+              ? 'Aktif'
+              : 'Nonaktif',
       }));
     return { ok: true, data: { rows } };
   }

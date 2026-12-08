@@ -8,7 +8,6 @@ import {
   AlertCircle,
   CheckCircle2,
   KeyRound,
-  UserPlus,
   CloudCog,
 } from 'lucide-react';
 import { useLms } from '../context/LmsContext';
@@ -196,17 +195,6 @@ export function LoginPage({ onNavigateAuth }) {
               <ArrowRight className="w-4 h-4" />
             </Button>
           </form>
-
-          <div className="mt-5 pt-4 border-t border-slate-100 text-center">
-            <span className="text-xs text-slate-500">Belum punya akun? </span>
-            <button
-              type="button"
-              onClick={() => onNavigateAuth('register')}
-              className="text-xs font-bold text-emerald-600 hover:underline inline-flex items-center gap-1"
-            >
-              <UserPlus className="w-3.5 h-3.5" /> Daftar via Akun Google
-            </button>
-          </div>
 
           {previewInfo?.isLocalPreview && (
             <div className="mt-5 pt-4 border-t border-slate-100 space-y-2">

@@ -3,7 +3,7 @@
  */
 var TABLE_SCHEMAS = {
   settings: ['key', 'value'],
-  users: ['id', 'username', 'password_hash', 'initial_password', 'name', 'email', 'student_no', 'role', 'is_active', 'created_at', 'auth_v2_hash'],
+  users: ['id', 'username', 'password_hash', 'initial_password', 'name', 'email', 'student_no', 'role', 'is_active', 'created_at', 'auth_v2_hash', 'verification_status'],
   classes: ['id', 'teacher_id', 'name', 'code', 'description', 'theme_color', 'logo_url', 'background_url', 'created_at'],
   class_members: ['class_id', 'student_id', 'joined_at'],
   announcements: ['id', 'teacher_id', 'title', 'body', 'link', 'created_at'],

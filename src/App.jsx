@@ -38,7 +38,7 @@ const PAGE_TITLES = {
   settings: 'Pengaturan',
 };
 
-const PUBLIC_VIEWS = new Set(['landing', 'login', 'register', 'reset']);
+const PUBLIC_VIEWS = new Set(['landing', 'login', 'registration', 'register', 'reset']);
 
 function parseRouteFromLocation() {
   const path = window.location.pathname.replace(/^\/+|\/+$/g, '');
@@ -92,7 +92,7 @@ function RouterShell() {
   // Unauthenticated routes: Landing Page FIRST (NO login/register form on Landing!)
   if (!user) {
     if (route.page === 'login') return <LoginPage onNavigateAuth={navigate} />;
-    if (route.page === 'register') {
+    if (route.page === 'registration' || route.page === 'register') {
       return <RegisterGooglePage onNavigateAuth={navigate} prefillEmail={authExtra.prefillEmail || ''} />;
     }
     if (route.page === 'reset') return <ResetPasswordPage onNavigateAuth={navigate} />;

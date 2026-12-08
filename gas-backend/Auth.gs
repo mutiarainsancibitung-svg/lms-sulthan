@@ -68,6 +68,8 @@ function verifyToken_(token) {
 
 function sanitizeUser_(u) {
   if (!u) return null;
+  var rawActive = u.is_active === '' || u.is_active === null || u.is_active === undefined ? 1 : Number(u.is_active);
+  var verStatus = rawActive === -1 || String(u.verification_status || '') === 'pending' ? 'pending' : 'verified';
   return {
     id: Number(u.id),
     username: String(u.username || ''),
@@ -75,7 +77,8 @@ function sanitizeUser_(u) {
     email: String(u.email || ''),
     student_no: String(u.student_no || ''),
     role: String(u.role || 'student'),
-    is_active: Number(u.is_active === '' ? 1 : u.is_active),
+    is_active: rawActive,
+    verification_status: verStatus,
     created_at: String(u.created_at || '')
   };
 }

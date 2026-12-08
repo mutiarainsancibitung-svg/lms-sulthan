@@ -261,11 +261,11 @@ export function ClassDetailPage({ classId, onNavigate }) {
           <div className="flex flex-wrap gap-2">
             <Button
               size="sm"
-              className="bg-white/95 text-slate-800 hover:bg-white shadow-sm"
+              variant="white"
               onClick={() => jumpFiltered('assignments')}
             >
-              <ClipboardList className="w-4 h-4 text-[#2EC985]" />
-              {isTeacher ? 'Kelola & Nilai Tugas' : 'Kumpulkan Tugas'}
+              <ClipboardList className="w-4 h-4 text-emerald-600" />
+              <span className="text-emerald-600">{isTeacher ? 'Kelola & Nilai Tugas' : 'Kumpulkan Tugas'}</span>
             </Button>
           </div>
         </div>
